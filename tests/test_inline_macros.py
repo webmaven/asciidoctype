@@ -1,7 +1,6 @@
 """TCK Integration tests for inline macros and break nodes in HTML5 and XHTML."""
 
-from asciidoctrine.lark_parser import parse_to_ast
-from asciidoctrine.resolver import ASGResolver, WorkspaceCatalog
+from asciidoctrine import ASGResolver, WorkspaceCatalog, parse_to_ast
 
 from asciidoctype import AsciiDoctypeRenderer
 

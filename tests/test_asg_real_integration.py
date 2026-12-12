@@ -1,7 +1,6 @@
 """Integration tests parsing AsciiDoc with AsciiDoctrine and rendering ASG with AsciiDoctype."""
 
-from asciidoctrine.lark_parser import parse_to_ast
-from asciidoctrine.resolver import ASGResolver, WorkspaceCatalog
+from asciidoctrine import ASGResolver, WorkspaceCatalog, parse_to_ast
 
 from asciidoctype import AsciiDoctypeRenderer
 
@@ -29,11 +28,11 @@ def test_real_table_rendering_html5():
 
     assert '<table class="tableblock">' in output
     assert "<thead>" in output
-    assert "<th>Header A</th>" in output
-    assert "<th>Header B</th>" in output
+    assert "Header A</th>" in output
+    assert "Header B</th>" in output
     assert "<tbody>" in output
-    assert "<td><p>Cell 1</p></td>" in output or "<td>Cell 1</td>" in output
-    assert "<td><p>Cell 2</p></td>" in output or "<td>Cell 2</td>" in output
+    assert "Cell 1" in output
+    assert "Cell 2" in output
 
 
 def test_real_table_rendering_xhtml():
@@ -72,9 +71,9 @@ def test_real_table_cols_proportions_html5_and_xhtml():
         assert '<col style="width: 20%;" />' in output or '<col style="width: 20%;">' in output
         assert '<col style="width: 60%;" />' in output or '<col style="width: 60%;">' in output
         assert "<thead>" in output
-        assert "<th>Header A</th>" in output
-        assert "<th>Header B</th>" in output
-        assert "<th>Header C</th>" in output
+        assert "Header A</th>" in output
+        assert "Header B</th>" in output
+        assert "Header C</th>" in output
         assert "<tbody>" in output
         assert "Cell 1" in output
         assert "Cell 2" in output

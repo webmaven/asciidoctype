@@ -50,8 +50,7 @@ def test_generate_gallery_html_footnote_uniqueness(target_format: str) -> None:
 def test_footnote_sample_render_output(target_format: str) -> None:
     """Verify that rendering the footnote showcase sample produces singular footnote definitions."""
     footnote_sample = next(s for s in SHOWCASE_SAMPLES if s.get("node_type") == "ref (footnote)")
-    from asciidoctrine.lark_parser import parse_to_ast
-    from asciidoctrine.resolver import ASGResolver, WorkspaceCatalog
+    from asciidoctrine import ASGResolver, WorkspaceCatalog, parse_to_ast
 
     catalog = WorkspaceCatalog()
     renderer = AsciiDoctypeRenderer(target_format=target_format)
@@ -69,8 +68,7 @@ def test_footnote_sample_render_output(target_format: str) -> None:
 def test_sample_13_ordered_list_integrity(target_format: str) -> None:
     """Verify that sample 13 (lists) renders a single continuous ordered list with all 4 items."""
     list_sample = next(s for s in SHOWCASE_SAMPLES if s.get("node_type") == "list & listItem")
-    from asciidoctrine.lark_parser import parse_to_ast
-    from asciidoctrine.resolver import ASGResolver, WorkspaceCatalog
+    from asciidoctrine import ASGResolver, WorkspaceCatalog, parse_to_ast
 
     catalog = WorkspaceCatalog()
     renderer = AsciiDoctypeRenderer(target_format=target_format)

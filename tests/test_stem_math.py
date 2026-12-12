@@ -1,8 +1,7 @@
 """Tests for native MathML rendering of AsciiMath and LaTeX math in STEM blocks and inlines."""
 
 import pytest
-from asciidoctrine.lark_parser import parse_to_ast
-from asciidoctrine.resolver import ASGResolver, WorkspaceCatalog
+from asciidoctrine import ASGResolver, WorkspaceCatalog, parse_to_ast
 
 from asciidoctype import AsciiDoctypeRenderer
 

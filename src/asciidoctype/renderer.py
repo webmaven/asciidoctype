@@ -11,12 +11,12 @@ into HTML5 or XHTML representations via Chameleon ZPT templates.
 * Polymorphic node dispatching for inline images and footnote references.
 """
 
-import re
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+from asciidoctrine import parse_cols
 from chameleon import PageTemplate, PageTemplateLoader
 
 from .exceptions import AsciiDoctypeRenderingError, AsciiDoctypeSecurityError
@@ -28,9 +28,6 @@ TargetFormat = Literal["html5", "xhtml"]
 
 HighlighterCallable = Callable[[str, str], str | None]
 
-_RE_COLS_SPLIT = re.compile(r"[,;]")
-_RE_MULT_COL = re.compile(r"^(\d+)\*(.*)$")
-_RE_NUM_COL = re.compile(r"(\d+(?:\.\d+)?)")
 
 _LOADER_CACHE: dict[tuple[str, ...], PageTemplateLoader] = {}
 _LOADER_CACHE_LOCK = threading.Lock()
@@ -253,29 +250,8 @@ class AsciiDoctypeRenderer:
         if not cols_str:
             return []
 
-        parts = [p.strip() for p in _RE_COLS_SPLIT.split(cols_str) if p.strip()]
-        if not parts:
-            return []
-
-        raw_parts: list[float] = []
-        for part in parts:
-            mult_match = _RE_MULT_COL.match(part)
-            if mult_match:
-                count = int(mult_match.group(1))
-                rest = mult_match.group(2).strip()
-                num_match = _RE_NUM_COL.search(rest)
-                w = float(num_match.group(1)) if num_match else 1.0
-                raw_parts.extend([w] * count)
-            else:
-                num_match = _RE_NUM_COL.search(part)
-                w = float(num_match.group(1)) if num_match else 1.0
-                raw_parts.append(w)
-
-        total_sum = sum(raw_parts)
-        if total_sum <= 0:
-            return []
-
-        return [f"{round((w / total_sum) * 100, 4):g}%" for w in raw_parts]
+        parsed = parse_cols(cols_str)
+        return [str(col["width"]) for col in parsed if "width" in col]
 
     def highlight_code(self, node: dict[str, Any], ctx: dict[str, Any] | None = None) -> str | None:
         """Highlight code content within an ASG node using the configured highlighter callable.
