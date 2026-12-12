@@ -16,7 +16,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
-from asciidoctrine import parse_cols
+from asciidoctrine import (
+    extract_plain_text,
+    get_document_title,
+    parse_cols,
+    partition_table_rows,
+)
 from chameleon import PageTemplate, PageTemplateLoader
 
 from .exceptions import AsciiDoctypeRenderingError, AsciiDoctypeSecurityError
@@ -27,6 +32,17 @@ DANGEROUS_URI_SCHEMES = ("javascript:", "vbscript:", "data:text/html")
 TargetFormat = Literal["html5", "xhtml"]
 
 HighlighterCallable = Callable[[str, str], str | None]
+
+__all__ = [
+    "AsciiDoctypeRenderer",
+    "HighlighterCallable",
+    "TargetFormat",
+    "clear_loader_cache",
+    "extract_plain_text",
+    "get_document_title",
+    "partition_table_rows",
+    "render",
+]
 
 
 _LOADER_CACHE: dict[tuple[str, ...], PageTemplateLoader] = {}
@@ -191,17 +207,29 @@ class AsciiDoctypeRenderer:
         [returns]
         `str`:: The extracted plain text string.
         """
-        if isinstance(node, str):
-            return node
-        if not isinstance(node, dict):
-            return ""
-        inlines = node.get("inlines")
-        if isinstance(inlines, list) and inlines:
-            return "".join(self.extract_text(child) for child in inlines)
-        val = node.get("value")
-        if isinstance(val, str):
-            return val
-        return ""
+        return extract_plain_text(node)
+
+    def get_document_title(self, node: Any) -> str | None:
+        """Extract the plain-text document title from an ASG document node.
+
+        [parameters]
+        `node` (Any):: ASG document node dictionary or Document AST node.
+
+        [returns]
+        `str` or `None`:: Extracted document title string, or None if not present.
+        """
+        return get_document_title(node)
+
+    def partition_table_rows(self, node: Any) -> tuple[list[Any], list[Any]]:
+        """Partition table rows into a 2-tuple of (header_rows, body_rows).
+
+        [parameters]
+        `node` (Any):: ASG table node dictionary or Table AST node.
+
+        [returns]
+        `tuple[list[Any], list[Any]]`:: 2-tuple containing (header_rows, body_rows).
+        """
+        return partition_table_rows(node)
 
     def extract_col_widths(self, node: dict[str, Any]) -> list[str]:
         """Extract and calculate proportional column widths from table columns or cols attribute.
@@ -303,6 +331,9 @@ class AsciiDoctypeRenderer:
 
         ctx = dict(context) if context else {}
         ctx.setdefault("static_url_prefix", self.static_url_prefix)
+        ctx.setdefault("extract_plain_text", extract_plain_text)
+        ctx.setdefault("get_document_title", get_document_title)
+        ctx.setdefault("partition_table_rows", partition_table_rows)
 
         # Recursion depth and cycle protection
         depth: int = ctx.get("_depth", 0) + 1

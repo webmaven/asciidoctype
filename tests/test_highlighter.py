@@ -1,6 +1,8 @@
 """Tests for syntax highlighter callable support and helpers in AsciiDoctypeRenderer."""
 
-from asciidoctype import AsciiDoctypeRenderer, HighlighterCallable
+from asciidoctrine.nodes import Paragraph, Text
+
+from asciidoctype import AsciiDoctypeRenderer, HighlighterCallable, extract_plain_text
 
 
 def test_highlighter_callable_export():
@@ -55,6 +57,28 @@ def test_renderer_extract_text():
     assert renderer.extract_text("direct string") == "direct string"
     assert renderer.extract_text({}) == ""
     assert renderer.extract_text(None) == ""
+
+    # Callout node
+    callout_node = {"name": "callout", "value": 1}
+    assert renderer.extract_text(callout_node) == "<1>"
+
+    # Block container with nested paragraphs
+    blocks_node = {
+        "name": "open",
+        "blocks": [
+            {"name": "paragraph", "inlines": [{"name": "text", "value": "Line 1"}]},
+            {"name": "paragraph", "inlines": [{"name": "text", "value": "Line 2"}]},
+        ],
+    }
+    assert renderer.extract_text(blocks_node) == "Line 1\nLine 2"
+
+    # AST Node instance
+    ast_para = Paragraph([Text("Hello AST")])
+    assert renderer.extract_text(ast_para) == "Hello AST"
+
+    # Direct extract_plain_text export parity
+    assert extract_plain_text(node_nested) == "echo done"
+    assert extract_plain_text(ast_para) == "Hello AST"
 
 
 def test_renderer_highlight_code():

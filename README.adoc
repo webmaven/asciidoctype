@@ -15,7 +15,7 @@ image:https://img.shields.io/badge/python-%3E%3D3.10-green[Python 3.10+]
 image:https://img.shields.io/badge/chameleon-%3E%3D4.0-orange[Chameleon 4.0+]
 image:https://img.shields.io/badge/latex2mathml-%3E%3D3.77-purple[latex2mathml 3.77+]
 image:https://img.shields.io/badge/asciimath2mathml-%3E%3D0.3.0b1-teal[asciimath2mathml 0.3.0b1+]
-image:https://img.shields.io/badge/asciidoctrine-%3E%3D0.2.0a7-blue[AsciiDoctrine 0.2.0a7+]
+image:https://img.shields.io/badge/asciidoctrine-%3E%3D0.2.0a8-blue[AsciiDoctrine 0.2.0a8+]
 image:https://img.shields.io/pypi/v/asciidoctype.svg[PyPI, link=https://pypi.org/project/asciidoctype/]
 
 ....

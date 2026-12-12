@@ -15,6 +15,9 @@ from .renderer import (
     HighlighterCallable,
     TargetFormat,
     clear_loader_cache,
+    extract_plain_text,
+    get_document_title,
+    partition_table_rows,
     render,
 )
 
@@ -33,5 +36,8 @@ __all__ = [
     "audit_template",
     "clear_audit_cache",
     "clear_loader_cache",
+    "extract_plain_text",
+    "get_document_title",
+    "partition_table_rows",
     "render",
 ]

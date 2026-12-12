@@ -11,6 +11,20 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 == [Unreleased]
 
+=== Added
+
+* Adopted top-level `asciidoctrine` headless ASG helpers `extract_plain_text`, `get_document_title`, and `partition_table_rows` (`asciidoctrine#180`, `asciidoctrine#181`).
+* Exposed `extract_plain_text`, `get_document_title`, and `partition_table_rows` in top-level `asciidoctype` public API and as helper methods on `AsciiDoctypeRenderer`.
+* Injected `extract_plain_text`, `get_document_title`, and `partition_table_rows` into template execution context `ctx`.
+* Added integration test coverage for combined style-role shorthand rendering (`[source.test,python]` and `[NOTE.versionadded]`, `asciidoctrine#176`).
+
+=== Changed
+
+* Delegated `AsciiDoctypeRenderer.extract_text()` to `asciidoctrine.extract_plain_text` instead of maintaining a local recursive dictionary crawler.
+* Simplified `document.html` (`html5` and `xhtml`) to use `renderer.get_document_title(node)`.
+* Simplified `table.html` (`html5` and `xhtml`) to use `renderer.partition_table_rows(node)`.
+* Updated `asciidoctrine` dependency constraint to `>=0.2.0a8`.
+
 === Fixed
 
 * **Pygments highlighter allowlist** (Issue #8): `asciidoctype.linter` now treats `pygments` as a safe, pre-vetted expression for the injected syntax highlighter (added to `SAFE_EXPRESSIONS`), so the default HTML5/XHTML templates can resolve `highlight_code` without a linter false positive.
