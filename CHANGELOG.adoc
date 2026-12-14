@@ -27,6 +27,8 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === Fixed
 
+* **Block MathML `display="block"` (Issue pass:[#11])**: Block `[asciimath]` and `[stem]` templates (`core_templates/{html5,xhtml}/{stem,passthrough}.html`) now emit `<math ... display="block">`.
+* **PEP 561 & Python Floor (Issue pass:[#11])**: Added `src/asciidoctype/py.typed` and raised minimum supported Python version to `>=3.11` (dropping EOL Python 3.10).
 * **Pygments highlighter allowlist** (Issue #8): `asciidoctype.linter` now treats `pygments` as a safe, pre-vetted expression for the injected syntax highlighter (added to `SAFE_EXPRESSIONS`), so the default HTML5/XHTML templates can resolve `highlight_code` without a linter false positive.
 
 

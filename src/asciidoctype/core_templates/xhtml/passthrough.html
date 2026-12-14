@@ -8,8 +8,8 @@
                  <tal:block tal:repeat="inline node.get('title', [])" tal:replace="structure renderer.render(inline, ctx)" />
              </div>
              <div class="content">
-                 <tal:block tal:condition="node.get('inlines')" tal:replace="structure python:asciimath2mathml.convert(''.join((i.get('value') or '') for i in node.get('inlines', [])))" />
-                 <tal:block tal:condition="not:node.get('inlines')" tal:replace="structure python:asciimath2mathml.convert(val)" />
+                 <tal:block tal:condition="node.get('inlines')" tal:replace="structure python:asciimath2mathml.convert(''.join((i.get('value') or '') for i in node.get('inlines', [])), display='block').replace('xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot;&gt;', 'xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot; display=&quot;block&quot;&gt;', 1)" />
+                 <tal:block tal:condition="not:node.get('inlines')" tal:replace="structure python:asciimath2mathml.convert(val, display='block').replace('xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot;&gt;', 'xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot; display=&quot;block&quot;&gt;', 1)" />
              </div>
          </div>
      </tal:block>
@@ -19,8 +19,8 @@
                  <tal:block tal:repeat="inline node.get('title', [])" tal:replace="structure renderer.render(inline, ctx)" />
              </div>
              <div class="content">
-                 <tal:block tal:condition="node.get('inlines')" tal:replace="structure python:latex2mathml.convert(''.join((i.get('value') or '') for i in node.get('inlines', [])))" />
-                 <tal:block tal:condition="not:node.get('inlines')" tal:replace="structure python:latex2mathml.convert(val)" />
+                 <tal:block tal:condition="node.get('inlines')" tal:replace="structure python:latex2mathml.convert(''.join((i.get('value') or '') for i in node.get('inlines', [])), display='block')" />
+                 <tal:block tal:condition="not:node.get('inlines')" tal:replace="structure python:latex2mathml.convert(val, display='block')" />
              </div>
          </div>
      </tal:block>
