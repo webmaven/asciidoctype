@@ -18,6 +18,7 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 * **Bound `render_math()` & `render_passthrough()` (`#12`)**: Replaced ZPT `__import__()` calls in `stem.html` and `passthrough.html` with `AsciiDoctypeRenderer.render_math(formula, variant, display)` and `render_passthrough(node, ctx)`.
 * **`@trusted_markup` Linter Decorator (`#12`)**: Added `asciidoctype.trusted_markup` recognized by `linter.py`, removing `"asciimath2mathml"`, `"latex2mathml"`, and `"passthrough.html"` special cases and tracking `tal:define` bindings so `core_templates` pass `lint_template_source()` with zero warnings.
 * **Layered Search Paths & `ViewProvider` Hook (`#12`)**: Added `plugin_search_paths` and `view_providers` (`get_derived_views(node, ctx)`) to `AsciiDoctypeRenderer` and `render()`, ensuring explicit `search_paths` override `plugin_search_paths`.
+* **`ExtensionBlock(kind=...)` Template Routing**: Added `node["name"] == "extension"` routing to `[f"{kind}.html", "extension.html"]` in `AsciiDoctypeRenderer.render()`.
 * **Recursive Template Audit Cache**: Updated `audit_search_paths()` to glob `**/*.html` recursively with `(mtime_ns, size, count)` cache keys.
 * Injected `extract_plain_text`, `get_document_title`, and `partition_table_rows` into template execution context `ctx`.
 * Added integration test coverage for combined style-role shorthand rendering (`[source.test,python]` and `[NOTE.versionadded]`, `asciidoctrine#176`).

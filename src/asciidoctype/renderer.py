@@ -169,7 +169,9 @@ class AsciiDoctypeRenderer:
                     default_extension=".html",
                 )
                 _LOADER_CACHE[cache_key] = self.loader
-        self._template_cache: dict[tuple[str, str | None, str | None], PageTemplate] = {}
+        self._template_cache: dict[
+            tuple[str, str | None, str | None, str | None], PageTemplate
+        ] = {}
 
     def get_listing_uid(self, node: dict[str, Any], ctx: dict[str, Any] | None = None) -> str:
         """Return a deterministic per-render listing ID cached in *ctx* without mutating *node*."""
@@ -399,10 +401,12 @@ class AsciiDoctypeRenderer:
         node_name = effective_node["name"]
         node_type = effective_node.get("type")
         node_variant = effective_node.get("variant")
+        node_kind = effective_node.get("kind")
         cache_key = (
             str(node_name),
             str(node_type) if node_type is not None else None,
             str(node_variant) if node_variant is not None else None,
+            str(node_kind) if node_kind is not None else None,
         )
 
         try:
@@ -420,6 +424,8 @@ class AsciiDoctypeRenderer:
                     candidates = ["floatingTitle.html", "heading.html"]
                 elif node_name == "source":
                     candidates = ["source.html", "listing.html"]
+                elif node_name == "extension" and node_kind:
+                    candidates = [f"{node_kind}.html", "extension.html"]
                 else:
                     candidates = [f"{node_name}.html"]
 

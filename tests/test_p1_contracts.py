@@ -177,3 +177,21 @@ def test_audit_search_paths_recursive_and_size_cache(tmp_path: Path):
     with pytest.warns(UserWarning, match="custom.html"):
         findings = audit_search_paths([tmp_path], strict=False)
     assert len(findings) == 1
+
+
+def test_extension_block_kind_routing(tmp_path: Path):
+    tpl_dir = tmp_path / "ext_tpl"
+    tpl_dir.mkdir()
+    (tpl_dir / "custom-widget.html").write_text(
+        "<div class=\"widget\" tal:content=\"node.get('attributes', {}).get('label', '')\" />",
+        encoding="utf-8",
+    )
+    renderer = AsciiDoctypeRenderer(search_paths=[tpl_dir])
+    node = {
+        "name": "extension",
+        "type": "block",
+        "kind": "custom-widget",
+        "attributes": {"label": "ok"},
+    }
+    html = renderer.render(node)
+    assert '<div class="widget">ok</div>' in html
