@@ -63,3 +63,6 @@ Thumbs.db
 .superpowers/
 docs/
 scratch/
+
+# Local trail context graph cache
+.trail/
