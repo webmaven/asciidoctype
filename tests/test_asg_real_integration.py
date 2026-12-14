@@ -306,7 +306,6 @@ Document body paragraph.
     asg = resolve_adoc(doc)
     for fmt in ("html5", "xhtml"):
         renderer = AsciiDoctypeRenderer(target_format=fmt)
-        assert renderer.get_document_title(asg) == "The AsciiDoc Standard"
 
         html = renderer.render(asg)
         assert "<title>The AsciiDoc Standard</title>" in html
@@ -327,12 +326,8 @@ def test_real_table_partitioning_html5_and_xhtml():
 |===
 """
     asg = resolve_adoc(doc)
-    table_node = asg["blocks"][0]
     for fmt in ("html5", "xhtml"):
         renderer = AsciiDoctypeRenderer(target_format=fmt)
-        head, body = renderer.partition_table_rows(table_node)
-        assert len(head) == 1
-        assert len(body) == 2
 
         html = renderer.render(asg)
         assert "<thead>" in html

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"
-      tal:define="doc_title python:renderer.get_document_title(node);
+      tal:define="doc_title python:ctx['get_document_title'](node);
                   has_title python:bool(doc_title)">
 <head>
     <meta charset="UTF-8">

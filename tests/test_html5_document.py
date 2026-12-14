@@ -1,6 +1,8 @@
 """Tests for HTML5 listing and document root rendering."""
 
-from asciidoctype import AsciiDoctypeRenderer, get_document_title
+from asciidoctrine import get_document_title
+
+from asciidoctype import AsciiDoctypeRenderer
 
 
 def test_render_listing_node():
@@ -54,11 +56,8 @@ def test_render_document_node():
 
 def test_get_document_title_helper():
     """Verify get_document_title extracts titles across header, root title, and inlines."""
-    renderer = AsciiDoctypeRenderer(target_format="html5")
-
     # Header with string title
     doc_header_str = {"name": "document", "header": {"title": "Header String"}}
-    assert renderer.get_document_title(doc_header_str) == "Header String"
     assert get_document_title(doc_header_str) == "Header String"
 
     # Header with inlines title
@@ -75,17 +74,17 @@ def test_get_document_title_helper():
             ]
         },
     }
-    assert renderer.get_document_title(doc_header_inlines) == "Formatted Title"
+    assert get_document_title(doc_header_inlines) == "Formatted Title"
 
     # Root title fallback
     doc_root_title = {"name": "document", "title": "Root Title"}
-    assert renderer.get_document_title(doc_root_title) == "Root Title"
+    assert get_document_title(doc_root_title) == "Root Title"
 
     # Empty or missing title
     doc_no_title = {"name": "document", "blocks": []}
-    assert renderer.get_document_title(doc_no_title) is None
+    assert get_document_title(doc_no_title) is None
     doc_empty_title = {"name": "document", "header": {"title": "   "}}
-    assert renderer.get_document_title(doc_empty_title) is None
+    assert get_document_title(doc_empty_title) is None
 
 
 def test_render_document_node_without_title_html5_and_xhtml():

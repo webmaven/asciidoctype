@@ -1,36 +1,17 @@
 <tal:block tal:define="style node.get('attributes', {}).get('style');
                        val python:node.get('value', '');
-                       latex2mathml python:__import__('latex2mathml.converter').converter;
-                       asciimath2mathml python:__import__('asciimath2mathml')">
-    <tal:block tal:condition="python:style in ('asciimath',)">
+                       formula python: (''.join((i.get('value') or '') for i in node.get('inlines', [])) if node.get('inlines') else val)">
+    <tal:block tal:condition="python:style in ('asciimath', 'latexmath', 'stem')">
         <div class="stemblock" tal:attributes="id node.get('attributes', {}).get('id')">
             <div tal:condition="node.get('title')" class="title">
                 <tal:block tal:repeat="inline node.get('title', [])" tal:replace="structure renderer.render(inline, ctx)" />
             </div>
             <div class="content">
-                <tal:block tal:condition="node.get('inlines')" tal:replace="structure python:asciimath2mathml.convert(''.join((i.get('value') or '') for i in node.get('inlines', [])), display='block').replace('xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot;&gt;', 'xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot; display=&quot;block&quot;&gt;', 1)" />
-                <tal:block tal:condition="not:node.get('inlines')" tal:replace="structure python:asciimath2mathml.convert(val, display='block').replace('xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot;&gt;', 'xmlns=&quot;http://www.w3.org/1998/Math/MathML&quot; display=&quot;block&quot;&gt;', 1)" />
-            </div>
-        </div>
-    </tal:block>
-    <tal:block tal:condition="python:style in ('latexmath', 'stem')">
-        <div class="stemblock" tal:attributes="id node.get('attributes', {}).get('id')">
-            <div tal:condition="node.get('title')" class="title">
-                <tal:block tal:repeat="inline node.get('title', [])" tal:replace="structure renderer.render(inline, ctx)" />
-            </div>
-            <div class="content">
-                <tal:block tal:condition="node.get('inlines')" tal:replace="structure python:latex2mathml.convert(''.join((i.get('value') or '') for i in node.get('inlines', [])), display='block')" />
-                <tal:block tal:condition="not:node.get('inlines')" tal:replace="structure python:latex2mathml.convert(val, display='block')" />
+                <tal:block tal:replace="structure python:renderer.render_math(formula, style, 'block')" />
             </div>
         </div>
     </tal:block>
     <tal:block tal:condition="python:style not in ('asciimath', 'latexmath', 'stem')">
-        <tal:block tal:condition="node.get('inlines')">
-            <tal:block tal:repeat="inline node.get('inlines', [])">
-                <tal:block tal:condition="python:inline.get('name') == 'text'" tal:replace="structure python:(inline.get('value') or '')" />
-                <tal:block tal:condition="python:inline.get('name') != 'text'" tal:replace="structure renderer.render(inline, ctx)" />
-            </tal:block>
-        </tal:block>
-        <tal:block tal:condition="not:node.get('inlines')" tal:replace="structure val" />
+        <tal:block tal:replace="structure python:renderer.render_passthrough(node, ctx)" />
     </tal:block>
 </tal:block>

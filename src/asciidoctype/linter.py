@@ -8,8 +8,10 @@ directives that could introduce HTML escaping vulnerabilities.
 import re
 import threading
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 from chameleon.zpt.template import PageTemplate
 
@@ -20,14 +22,40 @@ STRUCTURE_PATTERN = re.compile(
 )
 
 SAFE_EXPRESSIONS = (
-    "renderer.render",
-    "renderer.highlighter",
-    "latex2mathml",
-    "asciimath2mathml",
+    "render",
+    "highlighter",
 )
 
+_F = TypeVar("_F", bound=Callable[..., object])
+_TRUSTED_MARKUP_NAMES: set[str] = set()
+_TRUSTED_MARKUP_LOCK = threading.Lock()
+
+
+def trusted_markup(fn: _F) -> _F:
+    """Mark a renderer method as emitting trusted, pre-escaped HTML/MathML markup."""
+    fn._trusted_markup = True  # type: ignore[attr-defined]
+    with _TRUSTED_MARKUP_LOCK:
+        _TRUSTED_MARKUP_NAMES.add(fn.__name__)
+    return fn
+
+
+DEFINE_VAR_PATTERN = re.compile(r"([a-zA-Z_][a-zA-Z0-9_]*)\s+(?:python:)?([^;\"]+)")
+
+
+def _is_safe_structure_expr(expr: str, safe_vars: set[str] | None = None) -> bool:
+    normalized = re.sub(r"^python:\s*", "", expr.strip())
+    if safe_vars and normalized in safe_vars:
+        return True
+    with _TRUSTED_MARKUP_LOCK:
+        allowed_names = (*SAFE_EXPRESSIONS, *_TRUSTED_MARKUP_NAMES)
+    if not allowed_names:
+        return False
+    names_alt = "|".join(re.escape(name) for name in allowed_names)
+    return bool(re.search(rf"\brenderer\.(?:{names_alt})\s*\(", normalized))
+
+
 _AUDIT_CACHE_LOCK = threading.Lock()
-_audit_cache: dict[tuple[str, ...], tuple[float, int, list["TemplateFinding"]]] = {}
+_audit_cache: dict[tuple[str, ...], tuple[int, int, int, list["TemplateFinding"]]] = {}
 
 
 def clear_audit_cache() -> None:
@@ -84,26 +112,30 @@ def lint_template_source(
             )
         )
 
-    # 2. Check for unsafe structure directives (whitelisting passthrough.html)
-    if template_name != "passthrough.html":
-        for line_idx, line in enumerate(source.splitlines(), start=1):
-            for match in STRUCTURE_PATTERN.finditer(line):
-                expr = (match.group(1) or match.group(2) or "").strip()
-                if not any(safe in expr for safe in SAFE_EXPRESSIONS):
-                    findings.append(
-                        TemplateFinding(
-                            template_name=template_name,
-                            line_number=line_idx,
-                            expression=f"structure {expr}",
-                            severity="warning",
-                            message=(
-                                "Suspicious 'structure' directive on unvetted expression "
-                                f"'{expr}'. 'structure' disables HTML escaping and should "
-                                "only be used for 'renderer.render(...)' or validated "
-                                "markup generators."
-                            ),
-                        )
+    # 2. Check for unsafe structure directives
+    safe_vars: set[str] = set()
+    for var_name, rhs in DEFINE_VAR_PATTERN.findall(source):
+        if _is_safe_structure_expr(rhs.strip()):
+            safe_vars.add(var_name)
+
+    for line_idx, line in enumerate(source.splitlines(), start=1):
+        for match in STRUCTURE_PATTERN.finditer(line):
+            expr = (match.group(1) or match.group(2) or "").strip()
+            if not _is_safe_structure_expr(expr, safe_vars):
+                findings.append(
+                    TemplateFinding(
+                        template_name=template_name,
+                        line_number=line_idx,
+                        expression=f"structure {expr}",
+                        severity="warning",
+                        message=(
+                            "Suspicious 'structure' directive on unvetted expression "
+                            f"'{expr}'. 'structure' disables HTML escaping and should "
+                            "only be used for 'renderer.render(...)' or validated "
+                            "markup generators."
+                        ),
                     )
+                )
 
     return findings
 
@@ -159,24 +191,30 @@ def audit_search_paths(search_paths: list[Path], strict: bool = False) -> list[T
     """
     sorted_paths_tuple = tuple(sorted(str(p.resolve()) for p in search_paths))
 
-    max_mtime = 0.0
+    max_mtime_ns = 0
+    total_size = 0
     file_count = 0
     for path in search_paths:
         if path.is_dir():
-            for template_file in path.glob("*.html"):
+            for template_file in path.glob("**/*.html"):
                 file_count += 1
                 try:
-                    mtime = template_file.stat().st_mtime
-                    if mtime > max_mtime:
-                        max_mtime = mtime
+                    st = template_file.stat()
+                    if st.st_mtime_ns > max_mtime_ns:
+                        max_mtime_ns = st.st_mtime_ns
+                    total_size += st.st_size
                 except OSError:
                     continue
 
     cached_findings: list[TemplateFinding] | None = None
     with _AUDIT_CACHE_LOCK:
         if sorted_paths_tuple in _audit_cache:
-            cached_mtime, cached_count, findings = _audit_cache[sorted_paths_tuple]
-            if cached_mtime == max_mtime and cached_count == file_count:
+            cached_mtime_ns, cached_size, cached_count, findings = _audit_cache[sorted_paths_tuple]
+            if (
+                cached_mtime_ns == max_mtime_ns
+                and cached_size == total_size
+                and cached_count == file_count
+            ):
                 cached_findings = list(findings)
 
     if cached_findings is not None:
@@ -185,10 +223,15 @@ def audit_search_paths(search_paths: list[Path], strict: bool = False) -> list[T
         all_findings = []
         for path in search_paths:
             if path.is_dir():
-                findings = audit_template_directory(path, recursive=False)
+                findings = audit_template_directory(path, recursive=True)
                 all_findings.extend(findings)
         with _AUDIT_CACHE_LOCK:
-            _audit_cache[sorted_paths_tuple] = (max_mtime, file_count, list(all_findings))
+            _audit_cache[sorted_paths_tuple] = (
+                max_mtime_ns,
+                total_size,
+                file_count,
+                list(all_findings),
+            )
 
     for finding in all_findings:
         if strict:

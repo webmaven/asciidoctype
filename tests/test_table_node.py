@@ -1,6 +1,8 @@
 """Tests for table node rendering in HTML5 and XHTML."""
 
-from asciidoctype import AsciiDoctypeRenderer, partition_table_rows
+from asciidoctrine import partition_table_rows
+
+from asciidoctype import AsciiDoctypeRenderer
 
 
 def test_render_table_html5():
@@ -231,7 +233,6 @@ def test_extract_col_widths():
 
 def test_partition_table_rows_helper():
     """Verify partition_table_rows partitions rows into header and body rows."""
-    renderer = AsciiDoctypeRenderer()
     row1 = {"name": "row", "cells": ["A", "B"]}
     row2 = {"name": "row", "cells": ["1", "2"]}
     row3 = {"name": "row", "cells": ["3", "4"]}
@@ -242,10 +243,9 @@ def test_partition_table_rows_helper():
         "attributes": {"options": "header"},
         "rows": [row1, row2, row3],
     }
-    head, body = renderer.partition_table_rows(tbl_opt_str)
+    head, body = partition_table_rows(tbl_opt_str)
     assert head == [row1]
     assert body == [row2, row3]
-    assert partition_table_rows(tbl_opt_str) == ([row1], [row2, row3])
 
     # Table with header option as list
     tbl_opt_list = {
@@ -253,7 +253,7 @@ def test_partition_table_rows_helper():
         "attributes": {"options": ["header", "autowidth"]},
         "rows": [row1, row2],
     }
-    head, body = renderer.partition_table_rows(tbl_opt_list)
+    head, body = partition_table_rows(tbl_opt_list)
     assert head == [row1]
     assert body == [row2]
 
@@ -263,7 +263,7 @@ def test_partition_table_rows_helper():
         "attributes": {},
         "rows": [row1, row2],
     }
-    head, body = renderer.partition_table_rows(tbl_no_header)
+    head, body = partition_table_rows(tbl_no_header)
     assert head == []
     assert body == [row1, row2]
 
@@ -273,10 +273,10 @@ def test_partition_table_rows_helper():
         "header_rows": [row1],
         "body_rows": [row2, row3],
     }
-    head, body = renderer.partition_table_rows(tbl_pre)
+    head, body = partition_table_rows(tbl_pre)
     assert head == [row1]
     assert body == [row2, row3]
 
     # Empty table
     tbl_empty = {"name": "table"}
-    assert renderer.partition_table_rows(tbl_empty) == ([], [])
+    assert partition_table_rows(tbl_empty) == ([], [])

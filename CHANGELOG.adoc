@@ -13,23 +13,25 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === Added
 
-* Adopted top-level `asciidoctrine` headless ASG helpers `extract_plain_text`, `get_document_title`, and `partition_table_rows` (`asciidoctrine#180`, `asciidoctrine#181`).
-* Exposed `extract_plain_text`, `get_document_title`, and `partition_table_rows` in top-level `asciidoctype` public API and as helper methods on `AsciiDoctypeRenderer`.
+* **Callout-Safe `highlight_code()` (`#9`)**: `AsciiDoctypeRenderer.highlight_code()` now preserves `<i class="conum" data-value="N"><b>N</b></i>` callout badges when syntax-highlighting listings with callout inlines.
+* **Per-Render `get_listing_uid(node, ctx)` (`#10`)**: Added deterministic per-render listing IDs cached in `ctx` without mutating `node`.
+* **Bound `render_math()` & `render_passthrough()` (`#12`)**: Replaced ZPT `__import__()` calls in `stem.html` and `passthrough.html` with `AsciiDoctypeRenderer.render_math(formula, variant, display)` and `render_passthrough(node, ctx)`.
+* **`@trusted_markup` Linter Decorator (`#12`)**: Added `asciidoctype.trusted_markup` recognized by `linter.py`, removing `"asciimath2mathml"`, `"latex2mathml"`, and `"passthrough.html"` special cases and tracking `tal:define` bindings so `core_templates` pass `lint_template_source()` with zero warnings.
+* **Layered Search Paths & `ViewProvider` Hook (`#12`)**: Added `plugin_search_paths` and `view_providers` (`get_derived_views(node, ctx)`) to `AsciiDoctypeRenderer` and `render()`, ensuring explicit `search_paths` override `plugin_search_paths`.
+* **Recursive Template Audit Cache**: Updated `audit_search_paths()` to glob `**/*.html` recursively with `(mtime_ns, size, count)` cache keys.
 * Injected `extract_plain_text`, `get_document_title`, and `partition_table_rows` into template execution context `ctx`.
 * Added integration test coverage for combined style-role shorthand rendering (`[source.test,python]` and `[NOTE.versionadded]`, `asciidoctrine#176`).
 
 === Changed
 
-* Delegated `AsciiDoctypeRenderer.extract_text()` to `asciidoctrine.extract_plain_text` instead of maintaining a local recursive dictionary crawler.
-* Simplified `document.html` (`html5` and `xhtml`) to use `renderer.get_document_title(node)`.
-* Simplified `table.html` (`html5` and `xhtml`) to use `renderer.partition_table_rows(node)`.
+* **Zero-Shim Cleanup (`#12`)**: Removed global `_PLUGIN_TEMPLATE_DIRS` / `register_template_directory()` and removed the 3 pass-through `asciidoctrine` helper re-exports (`extract_plain_text`, `get_document_title`, `partition_table_rows`) from `asciidoctype.__all__` and `AsciiDoctypeRenderer` methods (retained in template `ctx`).
+* Updated `document.html` and `table.html` (`html5` and `xhtml`) to call `ctx['get_document_title'](node)` and `ctx['partition_table_rows'](node)`.
 * Updated `asciidoctrine` dependency constraint to `>=0.2.0a8`.
 
 === Fixed
 
 * **Block MathML `display="block"` (Issue pass:[#11])**: Block `[asciimath]` and `[stem]` templates (`core_templates/{html5,xhtml}/{stem,passthrough}.html`) now emit `<math ... display="block">`.
 * **PEP 561 & Python Floor (Issue pass:[#11])**: Added `src/asciidoctype/py.typed` and raised minimum supported Python version to `>=3.11` (dropping EOL Python 3.10).
-* **Pygments highlighter allowlist** (Issue #8): `asciidoctype.linter` now treats `pygments` as a safe, pre-vetted expression for the injected syntax highlighter (added to `SAFE_EXPRESSIONS`), so the default HTML5/XHTML templates can resolve `highlight_code` without a linter false positive.
 
 
 == [0.1.0a7] — 2026-09-11
