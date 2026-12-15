@@ -1,4 +1,4 @@
-<tal:block tal:define="role_val python:' '.join(node.roles) if hasattr(node, 'roles') and node.roles else (node.get('attributes', {}).get('role') if isinstance(node, dict) and isinstance(node.get('attributes'), dict) else (node.get('role') if isinstance(node, dict) else ''));
+<tal:block tal:define="role_val python:node.get('attributes', {}).get('role') or node.get('role') or '';
                        role python:' '.join(role_val) if isinstance(role_val, (list, tuple)) else str(role_val or '');
                        listing_class python:('listingblock' + (' ' + role if role else '')).strip();
                        highlighted python:renderer.highlight_code(node, ctx)">

@@ -139,7 +139,9 @@ class AsciiDoctypeRenderer:
         self.view_providers: list[ViewProvider] = list(view_providers) if view_providers else []
 
         base_dir = Path(__file__).parent.resolve()
-        core_fallback = (base_dir / "core_templates" / self.target_format).resolve()
+        core_fallbacks = [(base_dir / "core_templates" / self.target_format).resolve()]
+        if self.target_format == "xhtml":
+            core_fallbacks.append((base_dir / "core_templates" / "html5").resolve())
 
         user_paths: list[Path] = [Path(p) for p in search_paths] if search_paths else []
         plugin_paths: list[Path] = (
@@ -157,7 +159,7 @@ class AsciiDoctypeRenderer:
         if validate_templates and combined_paths:
             audit_search_paths(combined_paths, strict=self.strict)
 
-        self.search_paths: list[Path] = combined_paths + [core_fallback]
+        self.search_paths: list[Path] = combined_paths + core_fallbacks
 
         cache_key = tuple(str(p) for p in self.search_paths)
         with _LOADER_CACHE_LOCK:

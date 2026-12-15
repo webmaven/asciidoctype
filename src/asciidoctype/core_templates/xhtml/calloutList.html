@@ -1,1 +1,0 @@
-<ol class="colist" tal:attributes="id node.get('attributes', {}).get('id'); class python:('colist ' + node.get('attributes', {}).get('role', '')).strip()"><tal:block tal:repeat="item node.get('items', [])" tal:replace="structure renderer.render(item, ctx)" /></ol>

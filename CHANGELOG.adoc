@@ -11,6 +11,10 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 == [Unreleased]
 
+=== Changed
+
+* **Layered XHTML/HTML5 Templates & Canonical IR Cleanup (`#13`)**: Configured `PageTemplateLoader` for `target_format="xhtml"` to search `[core_templates/xhtml, core_templates/html5]`, deleted 35 byte-identical duplicate templates from `core_templates/xhtml/` (retaining only true XHTML overrides: `break.html`, `document.html`, `image.html`, `image_inline.html`, `thematic_break.html`), and stripped legacy `hasattr(node, 'roles')` AST fallback from `core_templates/html5/listing.html`.
+
 === Added
 
 * **Callout-Safe `highlight_code()` (`#9`)**: `AsciiDoctypeRenderer.highlight_code()` now preserves `<i class="conum" data-value="N"><b>N</b></i>` callout badges when syntax-highlighting listings with callout inlines.
