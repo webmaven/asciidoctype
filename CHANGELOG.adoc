@@ -13,6 +13,7 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === Changed
 
+* **Adopt `asciidoctrine.parse_to_asg()` (`#14`)**: Simplified integration test suites (`test_asg_real_integration.py`, `test_complex_lists.py`, `test_gallery_output.py`, `test_inline_macros.py`, `test_media_interactive.py`, `test_special_blocks.py`) to call top-level `parse_to_asg()` directly instead of manual `parse_to_ast()` + `ASGResolver().resolve()` boilerplate.
 * **Layered XHTML/HTML5 Templates & Canonical IR Cleanup (`#13`)**: Configured `PageTemplateLoader` for `target_format="xhtml"` to search `[core_templates/xhtml, core_templates/html5]`, deleted 35 byte-identical duplicate templates from `core_templates/xhtml/` (retaining only true XHTML overrides: `break.html`, `document.html`, `image.html`, `image_inline.html`, `thematic_break.html`), and stripped legacy `hasattr(node, 'roles')` AST fallback from `core_templates/html5/listing.html`.
 
 === Added

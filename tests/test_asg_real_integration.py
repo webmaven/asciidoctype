@@ -1,15 +1,14 @@
 """Integration tests parsing AsciiDoc with AsciiDoctrine and rendering ASG with AsciiDoctype."""
 
-from asciidoctrine import ASGResolver, WorkspaceCatalog, parse_to_ast
+from asciidoctrine import WorkspaceCatalog, parse_to_asg
 
 from asciidoctype import AsciiDoctypeRenderer
 
 
 def resolve_adoc(doc: str) -> dict:
-    """Helper to parse AsciiDoc into AST and resolve into ASG."""
+    """Helper to parse AsciiDoc directly into a resolved ASG dictionary."""
     catalog = WorkspaceCatalog()
-    ast = parse_to_ast(doc)
-    return ASGResolver(catalog, "test.adoc").resolve(ast)
+    return parse_to_asg(doc, catalog=catalog, current_file_id="test.adoc")
 
 
 def test_real_table_rendering_html5():
