@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "asciidoctype"
-version = "0.1.0a7"
+version = "0.2.0a1"
 description = "A headless, pure-Python HTML5 and XHTML rendering library for AsciiDoctrine ASG dictionaries."
 
 readme = {file = "README.adoc", content-type = "text/plain"}
@@ -25,7 +25,7 @@ classifiers = [
 ]
 dependencies = [
     "chameleon>=4.0.0",
-    "asciidoctrine>=0.2.0a8",
+    "asciidoctrine>=0.3.0a1",
     "latex2mathml>=3.77.0",
     "asciimath2mathml>=0.3.0b1",
 ]

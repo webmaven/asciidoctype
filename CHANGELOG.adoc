@@ -9,12 +9,16 @@ All notable changes to AsciiDoctype are documented in this file.
 The format follows https://keepachangelog.com/en/1.0.0/[Keep a Changelog].
 Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
-== [Unreleased]
+== [0.2.0a1] - 2026-12-18
 
 === Changed
 
 * **Adopt `asciidoctrine.parse_to_asg()` (`#14`)**: Simplified integration test suites (`test_asg_real_integration.py`, `test_complex_lists.py`, `test_gallery_output.py`, `test_inline_macros.py`, `test_media_interactive.py`, `test_special_blocks.py`) and `examples/gallery/generate_gallery.py` to call top-level `parse_to_asg()` directly instead of manual `parse_to_ast()` + `ASGResolver().resolve()` boilerplate.
 * **Layered XHTML/HTML5 Templates & Canonical IR Cleanup (`#13`)**: Configured `PageTemplateLoader` for `target_format="xhtml"` to search `[core_templates/xhtml, core_templates/html5]`, deleted 35 byte-identical duplicate templates from `core_templates/xhtml/` (retaining only true XHTML overrides: `break.html`, `document.html`, `image.html`, `image_inline.html`, `thematic_break.html`), and stripped legacy `hasattr(node, 'roles')` AST fallback from `core_templates/html5/listing.html`.
+
+* **Zero-Shim Cleanup (`#12`)**: Removed global `_PLUGIN_TEMPLATE_DIRS` / `register_template_directory()` and removed the 3 pass-through `asciidoctrine` helper re-exports (`extract_plain_text`, `get_document_title`, `partition_table_rows`) from `asciidoctype.__all__` and `AsciiDoctypeRenderer` methods (retained in template `ctx`).
+* Updated `document.html` and `table.html` (`html5` and `xhtml`) to call `ctx['get_document_title'](node)` and `ctx['partition_table_rows'](node)`.
+* Updated `asciidoctrine` dependency constraint to `>=0.3.0a1`.
 
 === Added
 
@@ -28,12 +32,6 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 * Injected `extract_plain_text`, `get_document_title`, and `partition_table_rows` into template execution context `ctx`.
 * Added integration test coverage for combined style-role shorthand rendering (`[source.test,python]` and `[NOTE.versionadded]`, `asciidoctrine#176`).
 
-=== Changed
-
-* **Zero-Shim Cleanup (`#12`)**: Removed global `_PLUGIN_TEMPLATE_DIRS` / `register_template_directory()` and removed the 3 pass-through `asciidoctrine` helper re-exports (`extract_plain_text`, `get_document_title`, `partition_table_rows`) from `asciidoctype.__all__` and `AsciiDoctypeRenderer` methods (retained in template `ctx`).
-* Updated `document.html` and `table.html` (`html5` and `xhtml`) to call `ctx['get_document_title'](node)` and `ctx['partition_table_rows'](node)`.
-* Updated `asciidoctrine` dependency constraint to `>=0.2.0a8`.
-
 === Fixed
 
 * **Block MathML `display="block"` (Issue pass:[#11])**: Block `[asciimath]` and `[stem]` templates (`core_templates/{html5,xhtml}/{stem,passthrough}.html`) now emit `<math ... display="block">`.
@@ -41,6 +39,10 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 
 == [0.1.0a7] — 2026-09-11
+
+* **Zero-Shim Cleanup (`#12`)**: Removed global `_PLUGIN_TEMPLATE_DIRS` / `register_template_directory()` and removed the 3 pass-through `asciidoctrine` helper re-exports (`extract_plain_text`, `get_document_title`, `partition_table_rows`) from `asciidoctype.__all__` and `AsciiDoctypeRenderer` methods (retained in template `ctx`).
+* Updated `document.html` and `table.html` (`html5` and `xhtml`) to call `ctx['get_document_title'](node)` and `ctx['partition_table_rows'](node)`.
+* Updated `asciidoctrine` dependency constraint to `>=0.3.0a1`.
 
 === Added
 
@@ -64,6 +66,10 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 * Added integration test coverage for multiline list item principal text folding and backslash-escaped inline formatting delimiters (`\*`, `\_`, `\``).
 
 == [0.1.0a5] — 2026-08-31
+
+* **Zero-Shim Cleanup (`#12`)**: Removed global `_PLUGIN_TEMPLATE_DIRS` / `register_template_directory()` and removed the 3 pass-through `asciidoctrine` helper re-exports (`extract_plain_text`, `get_document_title`, `partition_table_rows`) from `asciidoctype.__all__` and `AsciiDoctypeRenderer` methods (retained in template `ctx`).
+* Updated `document.html` and `table.html` (`html5` and `xhtml`) to call `ctx['get_document_title'](node)` and `ctx['partition_table_rows'](node)`.
+* Updated `asciidoctrine` dependency constraint to `>=0.3.0a1`.
 
 === Added
 
@@ -94,6 +100,10 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 == [0.1.0a3] — 2026-08-22
 
+* **Zero-Shim Cleanup (`#12`)**: Removed global `_PLUGIN_TEMPLATE_DIRS` / `register_template_directory()` and removed the 3 pass-through `asciidoctrine` helper re-exports (`extract_plain_text`, `get_document_title`, `partition_table_rows`) from `asciidoctype.__all__` and `AsciiDoctypeRenderer` methods (retained in template `ctx`).
+* Updated `document.html` and `table.html` (`html5` and `xhtml`) to call `ctx['get_document_title'](node)` and `ctx['partition_table_rows'](node)`.
+* Updated `asciidoctrine` dependency constraint to `>=0.3.0a1`.
+
 === Added
 
 * Support for injectable syntax highlighter callable in `AsciiDoctypeRenderer` via optional `highlighter: HighlighterCallable` parameter (`Callable[[str, str], Optional[str]]`) for custom server-side syntax highlighting (e.g. Pygments).
@@ -107,6 +117,10 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 * Fixed GitHub Pages deployment workflow in `.github/workflows/pages.yml` by removing unauthorized `enablement: true` flag.
 
 == [0.1.0a2] — 2026-08-17
+
+* **Zero-Shim Cleanup (`#12`)**: Removed global `_PLUGIN_TEMPLATE_DIRS` / `register_template_directory()` and removed the 3 pass-through `asciidoctrine` helper re-exports (`extract_plain_text`, `get_document_title`, `partition_table_rows`) from `asciidoctype.__all__` and `AsciiDoctypeRenderer` methods (retained in template `ctx`).
+* Updated `document.html` and `table.html` (`html5` and `xhtml`) to call `ctx['get_document_title'](node)` and `ctx['partition_table_rows'](node)`.
+* Updated `asciidoctrine` dependency constraint to `>=0.3.0a1`.
 
 === Added
 
@@ -127,6 +141,10 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 
 Initial pre-release of AsciiDoctype.
+
+* **Zero-Shim Cleanup (`#12`)**: Removed global `_PLUGIN_TEMPLATE_DIRS` / `register_template_directory()` and removed the 3 pass-through `asciidoctrine` helper re-exports (`extract_plain_text`, `get_document_title`, `partition_table_rows`) from `asciidoctype.__all__` and `AsciiDoctypeRenderer` methods (retained in template `ctx`).
+* Updated `document.html` and `table.html` (`html5` and `xhtml`) to call `ctx['get_document_title'](node)` and `ctx['partition_table_rows'](node)`.
+* Updated `asciidoctrine` dependency constraint to `>=0.3.0a1`.
 
 === Added
 
