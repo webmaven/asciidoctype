@@ -1,5 +1,4 @@
-from asciidoctrine.lark_parser import parse_to_ast
-from asciidoctrine.resolver import ASGResolver, WorkspaceCatalog
+from asciidoctrine import WorkspaceCatalog, parse_to_asg
 
 from asciidoctype import AsciiDoctypeRenderer
 
@@ -11,8 +10,7 @@ audio::sound.mp3[]
 video::clip.mp4[]
 """
     catalog = WorkspaceCatalog()
-    ast = parse_to_ast(text)
-    asg = ASGResolver(catalog, "test.adoc").resolve(ast)
+    asg = parse_to_asg(text, catalog=catalog, current_file_id="test.adoc")
 
     renderer = AsciiDoctypeRenderer(target_format="html5")
     output = renderer.render(asg)

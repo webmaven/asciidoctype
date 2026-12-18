@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en"
-      tal:define="raw_title python:node.get('header', {}).get('title') or node.get('title');
-                  doc_title python:raw_title[0].get('value', 'Document') if (isinstance(raw_title, list) and len(raw_title) > 0 and isinstance(raw_title[0], dict)) else (raw_title or 'Document');
-                  has_title python:bool(node.get('header', {}).get('title') or node.get('title'))">
+      tal:define="doc_title python:ctx['get_document_title'](node);
+                  has_title python:bool(doc_title)">
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-    <title tal:content="doc_title"></title>
+    <title tal:content="doc_title or 'Document'"></title>
 </head>
 <body>
     <div id="header" tal:condition="has_title">

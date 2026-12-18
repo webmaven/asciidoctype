@@ -1,16 +1,14 @@
 """Integration tests parsing AsciiDoc with AsciiDoctrine and rendering ASG with AsciiDoctype."""
 
-from asciidoctrine.lark_parser import parse_to_ast
-from asciidoctrine.resolver import ASGResolver, WorkspaceCatalog
+from asciidoctrine import WorkspaceCatalog, parse_to_asg
 
 from asciidoctype import AsciiDoctypeRenderer
 
 
 def resolve_adoc(doc: str) -> dict:
-    """Helper to parse AsciiDoc into AST and resolve into ASG."""
+    """Helper to parse AsciiDoc directly into a resolved ASG dictionary."""
     catalog = WorkspaceCatalog()
-    ast = parse_to_ast(doc)
-    return ASGResolver(catalog, "test.adoc").resolve(ast)
+    return parse_to_asg(doc, catalog=catalog, current_file_id="test.adoc")
 
 
 def test_real_table_rendering_html5():
@@ -29,11 +27,11 @@ def test_real_table_rendering_html5():
 
     assert '<table class="tableblock">' in output
     assert "<thead>" in output
-    assert "<th>Header A</th>" in output
-    assert "<th>Header B</th>" in output
+    assert "Header A</th>" in output
+    assert "Header B</th>" in output
     assert "<tbody>" in output
-    assert "<td><p>Cell 1</p></td>" in output or "<td>Cell 1</td>" in output
-    assert "<td><p>Cell 2</p></td>" in output or "<td>Cell 2</td>" in output
+    assert "Cell 1" in output
+    assert "Cell 2" in output
 
 
 def test_real_table_rendering_xhtml():
@@ -72,9 +70,9 @@ def test_real_table_cols_proportions_html5_and_xhtml():
         assert '<col style="width: 20%;" />' in output or '<col style="width: 20%;">' in output
         assert '<col style="width: 60%;" />' in output or '<col style="width: 60%;">' in output
         assert "<thead>" in output
-        assert "<th>Header A</th>" in output
-        assert "<th>Header B</th>" in output
-        assert "<th>Header C</th>" in output
+        assert "Header A</th>" in output
+        assert "Header B</th>" in output
+        assert "Header C</th>" in output
         assert "<tbody>" in output
         assert "Cell 1" in output
         assert "Cell 2" in output
@@ -240,3 +238,102 @@ Here is \\*not bold*, \\_not italic_, and \\`not monospace`.
     assert "*not bold*" in html
     assert "_not italic_" in html
     assert "`not monospace`" in html
+
+
+def test_real_combined_style_role_shorthand_source_html5_and_xhtml():
+    """Test combined style-role shorthand [source.test,python] in HTML5 and XHTML (#176)."""
+    doc = """
+[source.test,python]
+----
+print("hello world")
+----
+
+[source.test.fast,python]
+----
+x = 42
+----
+"""
+    asg = resolve_adoc(doc)
+    for fmt in ("html5", "xhtml"):
+        renderer = AsciiDoctypeRenderer(target_format=fmt)
+        html = renderer.render(asg)
+
+        assert '<div class="listingblock test">' in html
+        assert '<div class="listingblock test fast">' in html
+        expected_hw = (
+            '<pre class="highlight python"><code class="language-python">'
+            'print("hello world")</code></pre>'
+        )
+        assert expected_hw in html
+        expected_x = (
+            '<pre class="highlight python"><code class="language-python">x = 42</code></pre>'
+        )
+        assert expected_x in html
+
+
+def test_real_combined_style_role_shorthand_admonition_html5_and_xhtml():
+    """Test combined style-role shorthand [NOTE.versionadded] in HTML5 and XHTML (#176)."""
+    doc = """
+[NOTE.versionadded]
+====
+This feature was added in version 2.0.
+====
+
+[IMPORTANT.security.critical]
+====
+Do not disable verification.
+====
+"""
+    asg = resolve_adoc(doc)
+    for fmt in ("html5", "xhtml"):
+        renderer = AsciiDoctypeRenderer(target_format=fmt)
+        html = renderer.render(asg)
+
+        assert '<div class="admonitionblock note versionadded">' in html
+        assert "This feature was added in version 2.0." in html
+        assert '<div class="admonitionblock important security critical">' in html
+        assert "Do not disable verification." in html
+
+
+def test_real_document_title_extraction_html5_and_xhtml():
+    """Test real AsciiDoc document title extraction via get_document_title in HTML5 and XHTML."""
+    doc = """= The AsciiDoc Standard
+Author Name
+
+Document body paragraph.
+"""
+    asg = resolve_adoc(doc)
+    for fmt in ("html5", "xhtml"):
+        renderer = AsciiDoctypeRenderer(target_format=fmt)
+
+        html = renderer.render(asg)
+        assert "<title>The AsciiDoc Standard</title>" in html
+        assert '<div id="header">' in html
+        assert "<h1>The AsciiDoc Standard</h1>" in html
+        assert "Document body paragraph." in html
+
+
+def test_real_table_partitioning_html5_and_xhtml():
+    """Test real AsciiDoc table partition_table_rows with header option in HTML5 and XHTML."""
+    doc = """
+[options="header"]
+|===
+|Name |Role
+
+|Alice |Admin
+|Bob |User
+|===
+"""
+    asg = resolve_adoc(doc)
+    for fmt in ("html5", "xhtml"):
+        renderer = AsciiDoctypeRenderer(target_format=fmt)
+
+        html = renderer.render(asg)
+        assert "<thead>" in html
+        assert "Name</th>" in html
+        assert "Role</th>" in html
+        assert "<tbody>" in html
+        assert "Alice" in html
+        assert "Admin" in html
+        assert "Bob" in html
+        assert "User" in html

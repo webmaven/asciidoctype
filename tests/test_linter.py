@@ -201,9 +201,10 @@ def test_audit_cache_sorted_after_resolving():
     key = list(_audit_cache.keys())[0]
     assert key == tuple(sorted(str(p.resolve()) for p in [dir_a, dir_b]))
     val = _audit_cache[key]
-    assert isinstance(val, tuple) and len(val) == 3
-    max_mtime, file_count, findings = val
-    assert isinstance(max_mtime, float)
+    assert isinstance(val, tuple) and len(val) == 4
+    max_mtime_ns, total_size, file_count, findings = val
+    assert isinstance(max_mtime_ns, int)
+    assert isinstance(total_size, int)
     assert isinstance(file_count, int)
     assert isinstance(findings, list)
 

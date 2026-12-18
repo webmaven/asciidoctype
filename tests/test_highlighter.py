@@ -1,5 +1,8 @@
 """Tests for syntax highlighter callable support and helpers in AsciiDoctypeRenderer."""
 
+from asciidoctrine import extract_plain_text
+from asciidoctrine.nodes import Paragraph, Text
+
 from asciidoctype import AsciiDoctypeRenderer, HighlighterCallable
 
 
@@ -21,12 +24,10 @@ def test_renderer_highlighter_initialization():
 
 
 def test_renderer_extract_text():
-    """Verify extract_text extracts plain text from value or inlines."""
-    renderer = AsciiDoctypeRenderer()
-
+    """Verify extract_plain_text from asciidoctrine extracts plain text from value or inlines."""
     # Leaf with value
     node_val = {"name": "source", "value": "print('hello')"}
-    assert renderer.extract_text(node_val) == "print('hello')"
+    assert extract_plain_text(node_val) == "print('hello')"
 
     # Inlines list
     node_inlines = {
@@ -36,7 +37,7 @@ def test_renderer_extract_text():
             {"name": "text", "value": "    return 42"},
         ],
     }
-    assert renderer.extract_text(node_inlines) == "def foo():\n    return 42"
+    assert extract_plain_text(node_inlines) == "def foo():\n    return 42"
 
     # Nested inlines
     node_nested = {
@@ -49,12 +50,30 @@ def test_renderer_extract_text():
             {"name": "text", "value": "done"},
         ],
     }
-    assert renderer.extract_text(node_nested) == "echo done"
+    assert extract_plain_text(node_nested) == "echo done"
 
     # Empty / non-dict / string node
-    assert renderer.extract_text("direct string") == "direct string"
-    assert renderer.extract_text({}) == ""
-    assert renderer.extract_text(None) == ""
+    assert extract_plain_text("direct string") == "direct string"
+    assert extract_plain_text({}) == ""
+    assert extract_plain_text(None) == ""
+
+    # Callout node
+    callout_node = {"name": "callout", "value": 1}
+    assert extract_plain_text(callout_node) == "<1>"
+
+    # Block container with nested paragraphs
+    blocks_node = {
+        "name": "open",
+        "blocks": [
+            {"name": "paragraph", "inlines": [{"name": "text", "value": "Line 1"}]},
+            {"name": "paragraph", "inlines": [{"name": "text", "value": "Line 2"}]},
+        ],
+    }
+    assert extract_plain_text(blocks_node) == "Line 1\nLine 2"
+
+    # AST Node instance
+    ast_para = Paragraph([Text("Hello AST")])
+    assert extract_plain_text(ast_para) == "Hello AST"
 
 
 def test_renderer_highlight_code():

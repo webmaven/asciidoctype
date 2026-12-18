@@ -11,8 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from asciidoctrine.lark_parser import parse_to_ast
-from asciidoctrine.resolver import ASGResolver, WorkspaceCatalog
+from asciidoctrine import WorkspaceCatalog, parse_to_asg
 
 from asciidoctype import AsciiDoctypeRenderer
 
@@ -392,9 +391,11 @@ def generate_gallery_html(target_format: str = "html5") -> str:
         sample_id = s["id"]
 
         # Parse through AsciiDoctrine (fresh ASG per format)
-        ast = parse_to_ast(s["asciidoc"])
-        resolver = ASGResolver(catalog, f"{sample_id}.adoc")
-        asg = resolver.resolve(ast)
+        asg = parse_to_asg(
+            s["asciidoc"],
+            catalog=catalog,
+            current_file_id=f"{sample_id}.adoc",
+        )
 
         # Apply gallery-specific ASG enrichments
         _enrich_asg(s, asg)

@@ -50,14 +50,15 @@ def test_generate_gallery_html_footnote_uniqueness(target_format: str) -> None:
 def test_footnote_sample_render_output(target_format: str) -> None:
     """Verify that rendering the footnote showcase sample produces singular footnote definitions."""
     footnote_sample = next(s for s in SHOWCASE_SAMPLES if s.get("node_type") == "ref (footnote)")
-    from asciidoctrine.lark_parser import parse_to_ast
-    from asciidoctrine.resolver import ASGResolver, WorkspaceCatalog
+    from asciidoctrine import WorkspaceCatalog, parse_to_asg
 
     catalog = WorkspaceCatalog()
     renderer = AsciiDoctypeRenderer(target_format=target_format)
-    ast = parse_to_ast(footnote_sample["asciidoc"])
-    resolver = ASGResolver(catalog, "test_sample.adoc")
-    asg = resolver.resolve(ast)
+    asg = parse_to_asg(
+        footnote_sample["asciidoc"],
+        catalog=catalog,
+        current_file_id="test_sample.adoc",
+    )
 
     rendered = renderer.render(asg)
     assert rendered.count('<div id="footnotes"') == 1
@@ -69,14 +70,15 @@ def test_footnote_sample_render_output(target_format: str) -> None:
 def test_sample_13_ordered_list_integrity(target_format: str) -> None:
     """Verify that sample 13 (lists) renders a single continuous ordered list with all 4 items."""
     list_sample = next(s for s in SHOWCASE_SAMPLES if s.get("node_type") == "list & listItem")
-    from asciidoctrine.lark_parser import parse_to_ast
-    from asciidoctrine.resolver import ASGResolver, WorkspaceCatalog
+    from asciidoctrine import WorkspaceCatalog, parse_to_asg
 
     catalog = WorkspaceCatalog()
     renderer = AsciiDoctypeRenderer(target_format=target_format)
-    ast = parse_to_ast(list_sample["asciidoc"])
-    resolver = ASGResolver(catalog, "test_list_sample.adoc")
-    asg = resolver.resolve(ast)
+    asg = parse_to_asg(
+        list_sample["asciidoc"],
+        catalog=catalog,
+        current_file_id="test_list_sample.adoc",
+    )
 
     rendered = renderer.render(asg)
     assert rendered.count('<ol class="olist">') == 1

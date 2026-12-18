@@ -9,16 +9,23 @@ from .exceptions import (
     AsciiDoctypeSecurityError,
     AsciiDoctypeSecurityWarning,
 )
-from .linter import TemplateFinding, audit_search_paths, audit_template, clear_audit_cache
+from .linter import (
+    TemplateFinding,
+    audit_search_paths,
+    audit_template,
+    clear_audit_cache,
+    trusted_markup,
+)
 from .renderer import (
     AsciiDoctypeRenderer,
     HighlighterCallable,
     TargetFormat,
+    ViewProvider,
     clear_loader_cache,
     render,
 )
 
-__version__ = "0.1.0a7"
+__version__ = "0.2.0a1"
 
 
 __all__ = [
@@ -29,9 +36,11 @@ __all__ = [
     "HighlighterCallable",
     "TargetFormat",
     "TemplateFinding",
+    "ViewProvider",
     "audit_search_paths",
     "audit_template",
     "clear_audit_cache",
     "clear_loader_cache",
     "render",
+    "trusted_markup",
 ]

@@ -11,26 +11,40 @@ into HTML5 or XHTML representations via Chameleon ZPT templates.
 * Polymorphic node dispatching for inline images and footnote references.
 """
 
+import html
 import re
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+from asciidoctrine import (
+    extract_plain_text,
+    get_document_title,
+    parse_cols,
+    partition_table_rows,
+)
 from chameleon import PageTemplate, PageTemplateLoader
 
 from .exceptions import AsciiDoctypeRenderingError, AsciiDoctypeSecurityError
-from .linter import audit_search_paths
+from .linter import audit_search_paths, trusted_markup
 
 DANGEROUS_URI_SCHEMES = ("javascript:", "vbscript:", "data:text/html")
 
 TargetFormat = Literal["html5", "xhtml"]
 
 HighlighterCallable = Callable[[str, str], str | None]
+ViewProvider = Callable[[dict[str, Any], dict[str, Any] | None], Sequence[dict[str, Any]] | None]
 
-_RE_COLS_SPLIT = re.compile(r"[,;]")
-_RE_MULT_COL = re.compile(r"^(\d+)\*(.*)$")
-_RE_NUM_COL = re.compile(r"(\d+(?:\.\d+)?)")
+__all__ = [
+    "AsciiDoctypeRenderer",
+    "HighlighterCallable",
+    "TargetFormat",
+    "ViewProvider",
+    "clear_loader_cache",
+    "render",
+]
+
 
 _LOADER_CACHE: dict[tuple[str, ...], PageTemplateLoader] = {}
 _LOADER_CACHE_LOCK = threading.Lock()
@@ -40,6 +54,39 @@ def clear_loader_cache() -> None:
     """Clear the shared compiled PageTemplateLoader cache."""
     with _LOADER_CACHE_LOCK:
         _LOADER_CACHE.clear()
+
+
+_PRE_CODE_RE = re.compile(r"(<pre\b[^>]*><code\b[^>]*>)(.*?)(</code></pre>)", re.DOTALL)
+
+
+def _inject_callout_badges(highlighted: str, callouts_by_line: dict[int, list[str]]) -> str:
+    """Append ``<i class="conum">`` badges onto their corresponding highlighted lines."""
+
+    def _append_to_lines(text: str) -> str:
+        has_trailing_nl = text.endswith("\n")
+        lines = text.splitlines()
+        for line_idx, nums in callouts_by_line.items():
+            if 0 <= line_idx < len(lines):
+                badges = "".join(
+                    f'<i class="conum" data-value="{html.escape(n, quote=True)}">'
+                    f"<b>{html.escape(n, quote=True)}</b></i>"
+                    for n in nums
+                )
+                lines[line_idx] = lines[line_idx] + badges
+        joined = "\n".join(lines)
+        return f"{joined}\n" if has_trailing_nl and not joined.endswith("\n") else joined
+
+    match = _PRE_CODE_RE.search(highlighted)
+    if match:
+        prefix, inner, suffix = match.groups()
+        return (
+            highlighted[: match.start()]
+            + prefix
+            + _append_to_lines(inner)
+            + suffix
+            + highlighted[match.end() :]
+        )
+    return _append_to_lines(highlighted)
 
 
 class AsciiDoctypeRenderer:
@@ -55,10 +102,10 @@ class AsciiDoctypeRenderer:
     `loader` (PageTemplateLoader):: Chameleon template loader initialized with search paths.
     `highlighter` (HighlighterCallable, optional):: Syntax highlighting callable.
     `static_url_prefix` (str):: Base URL prefix used for static asset references.
-    `_PLUGIN_TEMPLATE_DIRS` (list[Path]):: Class-level registry of registered
-                                           plugin template directories.
-    `_PLUGIN_REGISTRY_LOCK` (threading.Lock):: Thread synchronization lock protecting
-                                               the plugin registry.
+    `plugin_search_paths` (list[Path]):: Optional plugin template directories (lower priority
+                                          than `search_paths`).
+    `view_providers` (list[ViewProvider]):: Callables producing derived block views via
+                                            `get_derived_views(node, ctx)`.
 
     [source,python]
     ----
@@ -66,42 +113,6 @@ class AsciiDoctypeRenderer:
     html_output = renderer.render(node)
     ----
     """
-
-    _PLUGIN_TEMPLATE_DIRS: list[Path] = []
-    _PLUGIN_REGISTRY_LOCK = threading.Lock()
-
-    @classmethod
-    def register_template_directory(cls, path: str | Path) -> None:
-        """Register a plugin template directory globally for all renderer instances.
-
-        Registered directories take precedence ahead of custom search paths and core
-        fallbacks. Existing loader caches are automatically invalidated.
-
-        [parameters]
-        `path` (str | Path):: Filesystem path to the template directory to register.
-        """
-        resolved = Path(path).resolve()
-        with cls._PLUGIN_REGISTRY_LOCK:
-            if resolved not in cls._PLUGIN_TEMPLATE_DIRS:
-                cls._PLUGIN_TEMPLATE_DIRS.append(resolved)
-            clear_loader_cache()
-
-    @classmethod
-    def clear_registered_template_directories(cls) -> None:
-        """Reset all registered plugin template directories and invalidate loader cache."""
-        with cls._PLUGIN_REGISTRY_LOCK:
-            cls._PLUGIN_TEMPLATE_DIRS.clear()
-            clear_loader_cache()
-
-    @classmethod
-    def get_registered_template_directories(cls) -> list[Path]:
-        """Return a copy of all currently registered plugin template directories.
-
-        [returns]
-        `list[Path]`:: List of registered template directory paths.
-        """
-        with cls._PLUGIN_REGISTRY_LOCK:
-            return list(cls._PLUGIN_TEMPLATE_DIRS)
 
     def __init__(
         self,
@@ -112,32 +123,10 @@ class AsciiDoctypeRenderer:
         max_depth: int = 500,
         highlighter: HighlighterCallable | None = None,
         static_url_prefix: str = "/",
+        plugin_search_paths: Sequence[str | Path] | None = None,
+        view_providers: Sequence[ViewProvider] | None = None,
     ):
-        """Initialize the rendering engine with format choices and template search paths.
-
-        [parameters]
-        `target_format` (str):: Output markup format specification (`"html5"` or `"xhtml"`).
-                                Defaults to `"html5"`.
-        `search_paths` (sequence[str | Path], optional):: Additional directory paths to search for
-                                                          custom template overrides prior to core
-                                                          fallback templates.
-        `strict` (bool, optional):: If `True`, enforces strict node validation, raises security
-                                    errors on unsafe templates and dangerous URIs, and disallows
-                                    fallback container routing. Defaults to `False`.
-        `validate_templates` (bool, optional):: Whether to audit custom template search paths
-                                                for security and syntax flaws. Defaults to `True`.
-        `max_depth` (int, optional):: Maximum recursive rendering depth before triggering stack
-                                      protection. Defaults to `500`.
-        `highlighter` (HighlighterCallable, optional):: Optional callable accepting `(code, lang)`
-                                                        and returning highlighted markup or `None`.
-        `static_url_prefix` (str, optional):: Base URL prefix used for static asset references
-                                              in templates. Defaults to `"/"`.
-
-        [raises]
-        `ValueError`:: If `target_format` is not one of `"html5"` or `"xhtml"`.
-        `AsciiDoctypeSecurityError`:: When `strict=True` and custom templates contain
-                                      security issues.
-        """
+        """Initialize the rendering engine with format choices and template search paths."""
 
         self.target_format = target_format.lower()
         if self.target_format not in ("html5", "xhtml"):
@@ -147,22 +136,21 @@ class AsciiDoctypeRenderer:
         self.max_depth = max_depth
         self.highlighter = highlighter
         self.static_url_prefix = static_url_prefix
+        self.view_providers: list[ViewProvider] = list(view_providers) if view_providers else []
 
         base_dir = Path(__file__).parent.resolve()
-        core_fallback = (base_dir / "core_templates" / self.target_format).resolve()
+        core_fallbacks = [(base_dir / "core_templates" / self.target_format).resolve()]
+        if self.target_format == "xhtml":
+            core_fallbacks.append((base_dir / "core_templates" / "html5").resolve())
 
-        registered_dirs = self.get_registered_template_directories()
-        custom_paths: list[Path] = [Path(p) for p in search_paths] if search_paths else []
+        user_paths: list[Path] = [Path(p) for p in search_paths] if search_paths else []
+        plugin_paths: list[Path] = (
+            [Path(p) for p in plugin_search_paths] if plugin_search_paths else []
+        )
 
         combined_paths: list[Path] = []
         seen: set[Path] = set()
-        for p in registered_dirs:
-            p_resolved = p.resolve()
-            if p_resolved not in seen:
-                seen.add(p_resolved)
-                combined_paths.append(p_resolved)
-
-        for p in custom_paths:
+        for p in (*user_paths, *plugin_paths):
             p_resolved = p.resolve()
             if p_resolved not in seen:
                 seen.add(p_resolved)
@@ -171,7 +159,7 @@ class AsciiDoctypeRenderer:
         if validate_templates and combined_paths:
             audit_search_paths(combined_paths, strict=self.strict)
 
-        self.search_paths: list[Path] = combined_paths + [core_fallback]
+        self.search_paths: list[Path] = combined_paths + core_fallbacks
 
         cache_key = tuple(str(p) for p in self.search_paths)
         with _LOADER_CACHE_LOCK:
@@ -183,28 +171,84 @@ class AsciiDoctypeRenderer:
                     default_extension=".html",
                 )
                 _LOADER_CACHE[cache_key] = self.loader
-        self._template_cache: dict[tuple[str, str | None, str | None], PageTemplate] = {}
+        self._template_cache: dict[
+            tuple[str, str | None, str | None, str | None], PageTemplate
+        ] = {}
 
-    def extract_text(self, node: Any) -> str:
-        """Extract plain text representation from an ASG node or its inline hierarchy.
+    def get_listing_uid(self, node: dict[str, Any], ctx: dict[str, Any] | None = None) -> str:
+        """Return a deterministic per-render listing ID cached in *ctx* without mutating *node*."""
+        attrs = node.get("attributes")
+        explicit_id = (attrs.get("id") if isinstance(attrs, dict) else None) or node.get("id")
+        if explicit_id:
+            return str(explicit_id)
 
-        [parameters]
-        `node` (dict[str, Any] or any):: ASG node structure or child inline node.
+        state: dict[str, Any] = (
+            ctx.setdefault("_listing_uid_state", {"map": {}, "seq": 0})
+            if ctx is not None
+            else {"map": {}, "seq": 0}
+        )
+        uid_map: dict[int, str] = state["map"]
+        key = id(node)
+        if key not in uid_map:
+            state["seq"] += 1
+            seq = state["seq"]
+            raw_title = node.get("title")
+            title_text = extract_plain_text(raw_title).strip() if raw_title else ""
+            slug = re.sub(r"[^a-z0-9]+", "-", title_text.lower()).strip("-")
+            prefix = slug or "listing"
+            uid_map[key] = f"{prefix}-{seq}"
+        return uid_map[key]
 
-        [returns]
-        `str`:: The extracted plain text string.
-        """
-        if isinstance(node, str):
-            return node
-        if not isinstance(node, dict):
-            return ""
+    def get_derived_views(
+        self, node: dict[str, Any], ctx: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """Collect derived view metadata for *node* from configured ``view_providers``."""
+        derived: list[dict[str, Any]] = []
+        for provider in self.view_providers:
+            result = provider(node, ctx)
+            if result:
+                derived.extend(result)
+        return derived
+
+    @trusted_markup
+    def render_math(
+        self,
+        formula: str,
+        variant: str = "asciimath",
+        display: Literal["inline", "block"] = "inline",
+    ) -> str:
+        """Convert an AsciiMath or LaTeXmath *formula* into MathML markup."""
+        v = (variant or "asciimath").strip().lower()
+        if v == "asciimath":
+            import asciimath2mathml
+
+            mathml: str = asciimath2mathml.convert(formula, display=display)
+            if display == "block" and 'display="block"' not in mathml:
+                mathml = mathml.replace(
+                    'xmlns="http://www.w3.org/1998/Math/MathML">',
+                    'xmlns="http://www.w3.org/1998/Math/MathML" display="block">',
+                    1,
+                )
+            return mathml
+        if v in ("latexmath", "latex", "stem"):
+            import latex2mathml.converter
+
+            return str(latex2mathml.converter.convert(formula, display=display))
+        return html.escape(formula)
+
+    @trusted_markup
+    def render_passthrough(self, node: dict[str, Any], ctx: dict[str, Any] | None = None) -> str:
+        """Emit raw passthrough content, rendering non-text inline nodes recursively."""
         inlines = node.get("inlines")
-        if isinstance(inlines, list) and inlines:
-            return "".join(self.extract_text(child) for child in inlines)
-        val = node.get("value")
-        if isinstance(val, str):
-            return val
-        return ""
+        if inlines:
+            parts: list[str] = []
+            for inline in inlines:
+                if isinstance(inline, dict) and inline.get("name") == "text":
+                    parts.append(str(inline.get("value") or ""))
+                else:
+                    parts.append(self.render(inline, ctx))
+            return "".join(parts)
+        return str(node.get("value", ""))
 
     def extract_col_widths(self, node: dict[str, Any]) -> list[str]:
         """Extract and calculate proportional column widths from table columns or cols attribute.
@@ -253,45 +297,34 @@ class AsciiDoctypeRenderer:
         if not cols_str:
             return []
 
-        parts = [p.strip() for p in _RE_COLS_SPLIT.split(cols_str) if p.strip()]
-        if not parts:
-            return []
+        parsed = parse_cols(cols_str)
+        return [str(col["width"]) for col in parsed if "width" in col]
 
-        raw_parts: list[float] = []
-        for part in parts:
-            mult_match = _RE_MULT_COL.match(part)
-            if mult_match:
-                count = int(mult_match.group(1))
-                rest = mult_match.group(2).strip()
-                num_match = _RE_NUM_COL.search(rest)
-                w = float(num_match.group(1)) if num_match else 1.0
-                raw_parts.extend([w] * count)
-            else:
-                num_match = _RE_NUM_COL.search(part)
-                w = float(num_match.group(1)) if num_match else 1.0
-                raw_parts.append(w)
-
-        total_sum = sum(raw_parts)
-        if total_sum <= 0:
-            return []
-
-        return [f"{round((w / total_sum) * 100, 4):g}%" for w in raw_parts]
-
+    @trusted_markup
     def highlight_code(self, node: dict[str, Any], ctx: dict[str, Any] | None = None) -> str | None:
-        """Highlight code content within an ASG node using the configured highlighter callable.
-
-        [parameters]
-        `node` (dict[str, Any]):: ASG node representing a source or listing block.
-        `ctx` (dict[str, Any], optional):: Contextual dictionary passed down the
-                                           rendering pipeline.
-
-        [returns]
-        `str` or `None`:: The highlighted markup if a highlighter callable is configured
-                          and successfully produces output, otherwise `None`.
-        """
+        """Highlight code content within an ASG node, preserving callout ``conum`` badges."""
         if self.highlighter is None:
             return None
-        code = self.extract_text(node)
+
+        inlines = node.get("inlines")
+        callouts_by_line: dict[int, list[str]] = {}
+        if isinstance(inlines, list) and any(
+            isinstance(i, dict) and i.get("name") == "callout" for i in inlines
+        ):
+            parts: list[str] = []
+            for inline in inlines:
+                if isinstance(inline, dict) and inline.get("name") == "callout":
+                    num = str(
+                        inline.get("value") or inline.get("number") or inline.get("index") or ""
+                    )
+                    line_idx = "".join(parts).count("\n")
+                    callouts_by_line.setdefault(line_idx, []).append(num)
+                else:
+                    parts.append(extract_plain_text(inline))
+            code = "".join(parts)
+        else:
+            code = extract_plain_text(node)
+
         attributes = node.get("attributes")
         lang = ""
         if isinstance(attributes, dict):
@@ -299,10 +332,15 @@ class AsciiDoctypeRenderer:
         if not lang:
             lang = node.get("language") or ""
         try:
-            return self.highlighter(code, str(lang))
+            highlighted = self.highlighter(code, str(lang))
         except Exception:
             return None
 
+        if highlighted is not None and callouts_by_line:
+            highlighted = _inject_callout_badges(highlighted, callouts_by_line)
+        return highlighted
+
+    @trusted_markup
     def render(self, node: dict[str, Any], context: dict[str, Any] | None = None) -> str:
         """Central dispatch router for resolving and rendering ASG nodes recursively.
 
@@ -327,6 +365,10 @@ class AsciiDoctypeRenderer:
 
         ctx = dict(context) if context else {}
         ctx.setdefault("static_url_prefix", self.static_url_prefix)
+        ctx.setdefault("extract_plain_text", extract_plain_text)
+        ctx.setdefault("get_document_title", get_document_title)
+        ctx.setdefault("partition_table_rows", partition_table_rows)
+        ctx.setdefault("_listing_uid_state", {"map": {}, "seq": 0})
 
         # Recursion depth and cycle protection
         depth: int = ctx.get("_depth", 0) + 1
@@ -361,10 +403,12 @@ class AsciiDoctypeRenderer:
         node_name = effective_node["name"]
         node_type = effective_node.get("type")
         node_variant = effective_node.get("variant")
+        node_kind = effective_node.get("kind")
         cache_key = (
             str(node_name),
             str(node_type) if node_type is not None else None,
             str(node_variant) if node_variant is not None else None,
+            str(node_kind) if node_kind is not None else None,
         )
 
         try:
@@ -382,6 +426,8 @@ class AsciiDoctypeRenderer:
                     candidates = ["floatingTitle.html", "heading.html"]
                 elif node_name == "source":
                     candidates = ["source.html", "listing.html"]
+                elif node_name == "extension" and node_kind:
+                    candidates = [f"{node_kind}.html", "extension.html"]
                 else:
                     candidates = [f"{node_name}.html"]
 
@@ -424,34 +470,10 @@ def render(
     highlighter: HighlighterCallable | None = None,
     context: dict[str, Any] | None = None,
     static_url_prefix: str = "/",
+    plugin_search_paths: Sequence[str | Path] | None = None,
+    view_providers: Sequence[ViewProvider] | None = None,
 ) -> str:
-    """Convenience function to render an ASG node into HTML5 or XHTML.
-
-    [parameters]
-    `node` (dict[str, Any]):: The ASG node dictionary to render.
-    `target_format` (str):: Output markup format (`"html5"` or `"xhtml"`). Defaults to `"html5"`.
-    `search_paths` (sequence[str | Path], optional):: Additional directory paths to search for
-                                                      custom templates. Defaults to `None`.
-    `strict` (bool, optional):: If `True`, enforces strict validation. Defaults to `False`.
-    `validate_templates` (bool, optional):: Whether to audit custom search paths.
-                                            Defaults to `True`.
-    `max_depth` (int, optional):: Maximum recursive rendering depth. Defaults to `500`.
-    `highlighter` (HighlighterCallable, optional):: Syntax highlighting callable.
-                                                    Defaults to `None`.
-    `context` (dict[str, Any], optional):: Context variables dictionary. Defaults to `None`.
-    `static_url_prefix` (str, optional):: Base URL prefix used for static asset references
-                                          in templates. Defaults to `"/"`.
-
-    [returns]
-    `str`:: Rendered HTML5 or XHTML string output.
-
-    [source,python]
-    ----
-    import asciidoctype
-
-    html = asciidoctype.render(asg_node, target_format="html5")
-    ----
-    """
+    """Convenience function to render an ASG node into HTML5 or XHTML."""
     renderer = AsciiDoctypeRenderer(
         target_format=target_format,
         search_paths=search_paths,
@@ -460,5 +482,7 @@ def render(
         max_depth=max_depth,
         highlighter=highlighter,
         static_url_prefix=static_url_prefix,
+        plugin_search_paths=plugin_search_paths,
+        view_providers=view_providers,
     )
     return renderer.render(node, context=context)
