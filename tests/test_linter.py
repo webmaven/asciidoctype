@@ -457,3 +457,37 @@ def test_linter_exports_and_syntax_error_code():
 
     findings = lint_template_source("<div tal:condition='not valid python: :::'>")
     assert findings[0].code == "syntax-error"
+
+
+def test_linter_define_escapes_interpolation_braces_and_trusted_methods(tmp_path: Path):
+    """Cover tal:define escapes, nested interpolation braces, bad exprs, and trusted_methods."""
+    # Escaped quote and doubled semicolon inside tal:define
+    source_define = (
+        "<div tal:define=\"label 'a\\'b;;c'; safe renderer.render(node)\" "
+        'tal:content="structure safe"></div>'
+    )
+    assert lint_template_source(source_define) == []
+
+    # Nested braces, quotes, and escaped quotes inside ${structure: ...}
+    source_interp = '<div>${structure: renderer.render(node, extra={\'k\': "v\\"1"})}</div>'
+    assert lint_template_source(source_interp) == []
+
+    # Empty / syntax-invalid structure expressions are flagged as unsafe
+    assert any(
+        f.code == "unsafe-structure"
+        for f in lint_template_source('<div tal:content="structure "></div>')
+    )
+    assert any(
+        f.code == "unsafe-structure"
+        for f in lint_template_source('<div tal:content="structure python: 1 +"></div>')
+    )
+
+    # audit_search_paths with explicit trusted_methods
+    theme = tmp_path / "theme"
+    theme.mkdir()
+    (theme / "custom.html").write_text(
+        '<div tal:content="structure renderer.custom_html(node)"></div>',
+        encoding="utf-8",
+    )
+    clear_audit_cache()
+    assert audit_search_paths([theme], trusted_methods=("custom_html",)) == []
