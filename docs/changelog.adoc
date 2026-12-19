@@ -1,0 +1,4 @@
+= Changelog
+:nav_order: 90
+
+include::../CHANGELOG.adoc[leveloffset=+1]

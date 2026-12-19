@@ -61,7 +61,7 @@ Thumbs.db
 
 # Tooling / Local Agent Scratch
 .superpowers/
-docs/
+docs/superpowers/
 scratch/
 
 # Local trail context graph cache

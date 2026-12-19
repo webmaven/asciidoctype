@@ -1,0 +1,27 @@
+= AsciiDoctype Documentation
+:toc: left
+:idprefix:
+:idseparator: -
+
+Welcome to the official documentation for **link:https://github.com/webmaven/asciidoctype[AsciiDoctype]** — a headless, pure-Python HTML5 and XHTML rendering library for link:https://github.com/webmaven/asciidoctrine[AsciiDoctrine] ASG documents.
+
+== Overview
+
+AsciiDoctype converts AsciiDoctrine semantic syntax trees (`Document` / `Node`) into clean, semantic HTML5 and XHTML using **Chameleon Zope Page Templates (`.html` / `.pt`)** with layered template overrides, callout-safe syntax highlighting, and native MathML rendering via `latex2mathml` and `asciimath2mathml`.
+
+== Quick Start
+
+[source,python]
+----
+from asciidoctrine import parse_to_asg
+from asciidoctype import AsciiDoctypeRenderer
+
+asg = parse_to_asg("= Hello\n\nWelcome to *AsciiDoctype*.")
+renderer = AsciiDoctypeRenderer()
+html = renderer.render(asg)
+----
+
+== Documentation Sections
+
+* xref:api/index.adoc[API Reference] — Generated module and class reference for `asciidoctype`.
+* xref:changelog.adoc[Changelog] — Release history and notable changes.
