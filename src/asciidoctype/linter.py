@@ -5,13 +5,14 @@ templates to detect syntax errors, structural flaws, and unsafe `structure`
 directives that could introduce HTML escaping vulnerabilities.
 """
 
+import os
 import re
 import threading
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 from chameleon.zpt.template import PageTemplate
 
@@ -64,7 +65,7 @@ def clear_audit_cache() -> None:
         _audit_cache.clear()
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class TemplateFinding:
     """Represents a diagnostic finding discovered during template static analysis.
 
@@ -72,14 +73,14 @@ class TemplateFinding:
     `template_name` (str):: Filename or identifier of the audited template.
     `line_number` (int):: Line number where the pattern was detected.
     `expression` (str):: The extracted expression argument.
-    `severity` (str):: Severity classification (`"warning"`, `"error"`).
+    `severity` (Literal["warning", "error"]):: Severity classification (`"warning"`, `"error"`).
     `message` (str):: Human-readable explanation and remediation guidance.
     """
 
     template_name: str
     line_number: int
     expression: str
-    severity: str
+    severity: Literal["warning", "error"]
     message: str
 
 
@@ -140,46 +141,52 @@ def lint_template_source(
     return findings
 
 
-def audit_template(template_path: Path) -> list[TemplateFinding]:
+def audit_template(template_path: str | os.PathLike[str]) -> list[TemplateFinding]:
     """Audit a template file on the filesystem.
 
     [parameters]
-    `template_path` (Path):: Path to the `.html` template file.
+    `template_path` (str | os.PathLike[str]):: Path to the `.html` template file.
 
     [returns]
     `list[TemplateFinding]`:: Diagnostics found in the template.
     """
-    if not template_path.is_file():
+    path = Path(template_path)
+    if not path.is_file():
         return []
-    source = template_path.read_text(encoding="utf-8")
-    return lint_template_source(source, template_name=template_path.name)
+    source = path.read_text(encoding="utf-8")
+    return lint_template_source(source, template_name=path.name)
 
 
-def audit_template_directory(directory: Path, recursive: bool = True) -> list[TemplateFinding]:
+def audit_template_directory(
+    directory: str | os.PathLike[str], *, recursive: bool = True
+) -> list[TemplateFinding]:
     """Audit all `.html` templates within a given directory.
 
     [parameters]
-    `directory` (Path):: Directory containing template files.
+    `directory` (str | os.PathLike[str]):: Directory containing template files.
     `recursive` (bool, optional):: Whether to search child subdirectories. Defaults to `True`.
 
     [returns]
     `list[TemplateFinding]`:: Aggregated diagnostics across all discovered templates.
     """
     findings: list[TemplateFinding] = []
-    if not directory.is_dir():
+    dir_path = Path(directory)
+    if not dir_path.is_dir():
         return findings
 
     pattern = "**/*.html" if recursive else "*.html"
-    for template_file in sorted(directory.glob(pattern)):
+    for template_file in sorted(dir_path.glob(pattern)):
         findings.extend(audit_template(template_file))
     return findings
 
 
-def audit_search_paths(search_paths: list[Path], strict: bool = False) -> list[TemplateFinding]:
+def audit_search_paths(
+    search_paths: Sequence[str | os.PathLike[str]], *, strict: bool = False
+) -> list[TemplateFinding]:
     """Audit a list of template search paths, emitting warnings or raising security errors.
 
     [parameters]
-    `search_paths` (list[Path]):: List of directories to audit.
+    `search_paths` (Sequence[str | os.PathLike[str]]):: Directories to audit.
     `strict` (bool, optional):: If `True`, raises `AsciiDoctypeSecurityError` on warnings.
                                 Defaults to `False`.
 
@@ -189,12 +196,13 @@ def audit_search_paths(search_paths: list[Path], strict: bool = False) -> list[T
     [raises]
     `AsciiDoctypeSecurityError`:: When `strict=True` and one or more findings are detected.
     """
-    sorted_paths_tuple = tuple(sorted(str(p.resolve()) for p in search_paths))
+    paths = [Path(p) for p in search_paths]
+    sorted_paths_tuple = tuple(sorted(str(p.resolve()) for p in paths))
 
     max_mtime_ns = 0
     total_size = 0
     file_count = 0
-    for path in search_paths:
+    for path in paths:
         if path.is_dir():
             for template_file in path.glob("**/*.html"):
                 file_count += 1
@@ -221,7 +229,7 @@ def audit_search_paths(search_paths: list[Path], strict: bool = False) -> list[T
         all_findings = cached_findings
     else:
         all_findings = []
-        for path in search_paths:
+        for path in paths:
             if path.is_dir():
                 findings = audit_template_directory(path, recursive=True)
                 all_findings.extend(findings)

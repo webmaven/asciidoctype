@@ -1,12 +1,13 @@
 """Tests for template linter and security auditor."""
 
+import dataclasses
 import os
 import unittest.mock
 from pathlib import Path
 
 import pytest
 
-from asciidoctype import AsciiDoctypeRenderer
+from asciidoctype import AsciiDoctypeRenderer, TemplateFinding
 from asciidoctype.exceptions import AsciiDoctypeSecurityError, AsciiDoctypeSecurityWarning
 from asciidoctype.linter import (
     _audit_cache,
@@ -297,3 +298,50 @@ def test_audit_cache_defensive_copy(tmp_path: Path):
     with pytest.warns(AsciiDoctypeSecurityWarning):
         cached_findings = audit_search_paths([custom_dir])
     assert len(cached_findings) == 1
+
+
+def test_template_finding_frozen_and_slotted():
+    """Verify TemplateFinding is a frozen, slotted dataclass."""
+    finding = TemplateFinding(
+        template_name="t.html",
+        line_number=3,
+        expression="structure x",
+        severity="warning",
+        message="unsafe",
+    )
+    assert finding.severity == "warning"
+    assert not hasattr(finding, "__dict__")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        finding.severity = "error"  # type: ignore[misc]
+
+
+def test_linter_accepts_str_and_pathlike_and_keyword_only(tmp_path: Path):
+    """Verify linter entry points accept str | os.PathLike[str] and enforce keyword-only flags."""
+
+    class CustomPath:
+        def __init__(self, path: Path) -> None:
+            self._path = path
+
+        def __fspath__(self) -> str:
+            return os.fspath(self._path)
+
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    tpl = sub / "bad.html"
+    tpl.write_text("<div tal:replace=\"structure python: node['x']\" />", encoding="utf-8")
+
+    assert len(audit_template(str(tpl))) == 1
+    assert len(audit_template(CustomPath(tpl))) == 1
+
+    assert len(audit_template_directory(str(tmp_path), recursive=True)) == 1
+    assert len(audit_template_directory(CustomPath(tmp_path), recursive=False)) == 0
+
+    with pytest.warns(AsciiDoctypeSecurityWarning):
+        assert len(audit_search_paths([str(tmp_path)], strict=False)) == 1
+    with pytest.raises(AsciiDoctypeSecurityError):
+        audit_search_paths([CustomPath(tmp_path)], strict=True)
+
+    with pytest.raises(TypeError):
+        audit_template_directory(tmp_path, True)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        audit_search_paths([tmp_path], False)  # type: ignore[misc]

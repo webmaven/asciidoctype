@@ -11,8 +11,18 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 == Unreleased
 
+=== Added
+
+* **One-Shot `render_source()` & Typed `ViewSpec` (`Task 8.5B`):** Added `asciidoctype.render_source(source, *, base_dir=None, strict_parse=True, ...)` to parse and render AsciiDoc strings in one step, and introduced frozen/slotted `ViewSpec` dataclass (`id`, `label`, `content`, `language`) replacing raw `dict` views on `ViewProvider` and `AsciiDoctypeRenderer.get_derived_views()`.
+* **Ecosystem `AsciiDoctypeError` Root & Public Exports:** Introduced `AsciiDoctypeError` (inheriting from `asciidoctrine.AsciiDocError`) as parent of `AsciiDoctypeRenderingError(node=..., span=...)` and `AsciiDoctypeSecurityError`, and exported `__version__`, `AsciiDoctypeError`, `ViewSpec`, `lint_template_source`, `audit_template_directory`, `clear_caches`, and `render_source` in `asciidoctype.__all__`.
+
 === Changed
 
+* **Zero-Regret 1.0 Public Surface & Location-Aware Diagnostics (`Task 8.5B`):**
+** Replaced verbose `AsciiDoctypeRenderer.render()` failure messages with concise, `SourceSpan`-aware diagnostics (`"Failed to render <Node> at file:line:col (format='html5'): <err>"`) carrying `node` and `span` attributes on `AsciiDoctypeRenderingError`.
+** Enforced keyword-only `*` options and `str | os.PathLike[str]` path parameters on `AsciiDoctypeRenderer.__init__()`, `render()`, `audit_template()`, `audit_template_directory(*, recursive=True)`, and `audit_search_paths(*, strict=False)`.
+** Upgraded `TemplateFinding` to `@dataclass(frozen=True, slots=True)` with `severity: Literal["warning", "error"]`.
+** Replaced `clear_loader_cache()` / `clear_audit_cache()` in `asciidoctype.__all__` with unified `clear_caches()`.
 * **Typed `asciidoctrine.Node` Pipeline (Breaking):** Migrated `AsciiDoctypeRenderer`, `asciidoctype.render()`, `ViewProvider`, and all core Chameleon templates (`core_templates/{html5,xhtml}/`) to consume typed `asciidoctrine.Node` instances exclusively (raising `TypeError` on raw ASG `dict` or non-`Node` inputs). Replaced deleted `extract_plain_text`, `get_document_title`, and `partition_table_rows` helpers with `node.plain_text`, `doc.document_title`, `table.partition_rows()`, `ColumnSpec`, and `FootnoteEntry` attributes; shallow-copy `Node` on permissive dangerous-URI sanitization without mutating caller objects.
 * **Documentation Portal (Golem Migration):** Added Golem documentation configuration (`[tool.golem]` in `pyproject.toml`), `docs/` portal, GitHub Pages deployment workflow (`.github/workflows/deploy-docs.yml`), and adopted the shared **Malachite** green/gold theme (`themes/malachite/`).
 

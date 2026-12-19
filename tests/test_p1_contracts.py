@@ -1,5 +1,6 @@
 """P1 contract tests for Task 4.4 in asciidoctype."""
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,7 @@ from asciidoctrine import ExtensionBlock, Node
 from asciidoctrine.nodes import Callout, Document, Listing, Paragraph, Text
 
 import asciidoctype
-from asciidoctype import AsciiDoctypeRenderer
+from asciidoctype import AsciiDoctypeRenderer, ViewSpec
 from asciidoctype.linter import audit_search_paths, audit_template_directory, clear_audit_cache
 
 
@@ -142,9 +143,9 @@ def test_layered_search_paths_and_view_providers(tmp_path: Path):
         "<p class='user' tal:content='node.plain_text' />", encoding="utf-8"
     )
 
-    def my_view_provider(node: Node, ctx: dict[str, Any] | None) -> list[dict[str, Any]] | None:
+    def my_view_provider(node: Node, ctx: dict[str, Any] | None) -> list[ViewSpec] | None:
         if node.name == "paragraph":
-            return [{"id": "preview", "label": "Preview", "content": "<p>ok</p>"}]
+            return [ViewSpec(id="preview", label="Preview", content="<p>ok</p>")]
         return None
 
     renderer = AsciiDoctypeRenderer(
@@ -155,9 +156,11 @@ def test_layered_search_paths_and_view_providers(tmp_path: Path):
     node = Paragraph([Text("hi")])
     html = renderer.render(node)
     assert 'class="user"' in html or "class='user'" in html
-    assert renderer.get_derived_views(node, {}) == [
-        {"id": "preview", "label": "Preview", "content": "<p>ok</p>"}
-    ]
+    views = renderer.get_derived_views(node, {})
+    assert views == [ViewSpec(id="preview", label="Preview", content="<p>ok</p>", language="")]
+    assert dataclasses.is_dataclass(views[0])
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        views[0].label = "Changed"  # type: ignore[misc]
 
 
 def test_audit_search_paths_recursive_and_size_cache(tmp_path: Path):

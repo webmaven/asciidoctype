@@ -13,15 +13,19 @@ into HTML5 or XHTML representations via Chameleon ZPT templates.
 
 import copy
 import html
+import os
 import re
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from asciidoctrine import (
     InlineImage,
     Node,
+    SourceSpan,
+    parse,
     parse_cols,
 )
 from asciidoctrine.nodes import (
@@ -32,22 +36,42 @@ from asciidoctrine.nodes import (
 from chameleon import PageTemplate, PageTemplateLoader
 
 from .exceptions import AsciiDoctypeRenderingError, AsciiDoctypeSecurityError
-from .linter import audit_search_paths, trusted_markup
+from .linter import audit_search_paths, clear_audit_cache, trusted_markup
 
 DANGEROUS_URI_SCHEMES = ("javascript:", "vbscript:", "data:text/html")
 
 TargetFormat = Literal["html5", "xhtml"]
 
+
+@dataclass(frozen=True, slots=True)
+class ViewSpec:
+    """Typed derived-view descriptor returned by `ViewProvider` callables.
+
+    [attributes]
+    `id` (str):: Unique identifier for the derived view tab or panel.
+    `label` (str):: Human-readable display label for the derived view.
+    `content` (str):: Rendered content or source payload for the derived view.
+    `language` (str):: Optional syntax language identifier. Defaults to `""`.
+    """
+
+    id: str
+    label: str
+    content: str
+    language: str = ""
+
+
 HighlighterCallable = Callable[[str, str], str | None]
-ViewProvider = Callable[[Node, dict[str, Any] | None], Sequence[dict[str, Any]] | None]
+ViewProvider = Callable[[Node, dict[str, Any] | None], Sequence[ViewSpec] | None]
 
 __all__ = [
     "AsciiDoctypeRenderer",
     "HighlighterCallable",
     "TargetFormat",
     "ViewProvider",
-    "clear_loader_cache",
+    "ViewSpec",
+    "clear_caches",
     "render",
+    "render_source",
 ]
 
 
@@ -59,6 +83,37 @@ def clear_loader_cache() -> None:
     """Clear the shared compiled PageTemplateLoader cache."""
     with _LOADER_CACHE_LOCK:
         _LOADER_CACHE.clear()
+
+
+def clear_caches() -> None:
+    """Clear both the compiled template loader cache and the template audit cache."""
+    clear_loader_cache()
+    clear_audit_cache()
+
+
+def _format_render_error(
+    node: Node,
+    span: SourceSpan | None,
+    target_format: str,
+    err: Exception,
+) -> str:
+    node_type = type(node).__name__
+    node_name = getattr(node, "name", "")
+    node_label = (
+        f"{node_type} ({node_name})"
+        if node_name and node_name.lower() != node_type.lower()
+        else node_type
+    )
+    if span is not None:
+        loc = (
+            f"{span.file}:{span.start_line}:{span.start_col}"
+            if span.file
+            else f"{span.start_line}:{span.start_col}"
+        )
+        loc_part = f" at {loc}"
+    else:
+        loc_part = ""
+    return f"Failed to render {node_label}{loc_part} (format={target_format!r}): {err!s}"
 
 
 _PRE_CODE_RE = re.compile(r"(<pre\b[^>]*><code\b[^>]*>)(.*?)(</code></pre>)", re.DOTALL)
@@ -121,16 +176,17 @@ class AsciiDoctypeRenderer:
 
     def __init__(
         self,
-        target_format: TargetFormat | str = "html5",
-        search_paths: Sequence[str | Path] | None = None,
+        *,
+        target_format: TargetFormat = "html5",
+        search_paths: Sequence[str | os.PathLike[str]] | None = None,
         strict: bool = False,
         validate_templates: bool = True,
         max_depth: int = 500,
         highlighter: HighlighterCallable | None = None,
         static_url_prefix: str = "/",
-        plugin_search_paths: Sequence[str | Path] | None = None,
+        plugin_search_paths: Sequence[str | os.PathLike[str]] | None = None,
         view_providers: Sequence[ViewProvider] | None = None,
-    ):
+    ) -> None:
         """Initialize the rendering engine with format choices and template search paths."""
 
         self.target_format = target_format.lower()
@@ -202,11 +258,9 @@ class AsciiDoctypeRenderer:
             uid_map[key] = f"{prefix}-{seq}"
         return uid_map[key]
 
-    def get_derived_views(
-        self, node: Node, ctx: dict[str, Any] | None = None
-    ) -> list[dict[str, Any]]:
-        """Collect derived view metadata for *node* from configured ``view_providers``."""
-        derived: list[dict[str, Any]] = []
+    def get_derived_views(self, node: Node, ctx: dict[str, Any] | None = None) -> list[ViewSpec]:
+        """Collect derived view descriptors for *node* from configured ``view_providers``."""
+        derived: list[ViewSpec] = []
         for provider in self.view_providers:
             result = provider(node, ctx)
             if result:
@@ -376,7 +430,8 @@ class AsciiDoctypeRenderer:
 
         if depth > self.max_depth or id(node) in visited:
             raise AsciiDoctypeRenderingError(
-                "Recursion depth limit exceeded / Cycle detected in ASG structure."
+                "Recursion depth limit exceeded / Cycle detected in ASG structure.",
+                node=node,
             )
 
         visited.add(id(node))
@@ -391,7 +446,8 @@ class AsciiDoctypeRenderer:
             if any(clean_uri.startswith(scheme) for scheme in DANGEROUS_URI_SCHEMES):
                 if self.strict:
                     raise AsciiDoctypeSecurityError(
-                        f"Strict security violation: dangerous URI scheme detected: '{target_uri}'"
+                        f"Strict security violation: dangerous URI scheme detected: '{target_uri}'",
+                        node=node,
                     )
                 # Sanitize to empty string without mutating caller's Node
                 effective_node = copy.copy(node)
@@ -442,7 +498,8 @@ class AsciiDoctypeRenderer:
                     if self.strict:
                         raise AsciiDoctypeRenderingError(
                             f"Strict mode violation: unknown ASG node type '{node_name}' "
-                            f"has no registered template."
+                            f"has no registered template.",
+                            node=effective_node,
                         )
                     template = self.loader["fallback_container.html"]
 
@@ -450,27 +507,29 @@ class AsciiDoctypeRenderer:
 
             res: str = template(node=effective_node, renderer=self, ctx=ctx)
             return res
-        except (AsciiDoctypeRenderingError, AsciiDoctypeSecurityError):
+        except AsciiDoctypeRenderingError:
             raise
         except Exception as err:
-            node_id = getattr(effective_node, "name", "unknown")
+            span = getattr(effective_node, "location", None)
             raise AsciiDoctypeRenderingError(
-                f"Critical rendering failure processing structural node entity: '{node_id}' "
-                f"Target Specification Pipeline: [{self.target_format}]. Base Error: {err!s}"
+                _format_render_error(effective_node, span, self.target_format, err),
+                node=effective_node,
+                span=span,
             ) from err
 
 
 def render(
     node: Node,
-    target_format: TargetFormat | str = "html5",
-    search_paths: Sequence[str | Path] | None = None,
+    *,
+    target_format: TargetFormat = "html5",
+    search_paths: Sequence[str | os.PathLike[str]] | None = None,
     strict: bool = False,
     validate_templates: bool = True,
     max_depth: int = 500,
     highlighter: HighlighterCallable | None = None,
     context: dict[str, Any] | None = None,
     static_url_prefix: str = "/",
-    plugin_search_paths: Sequence[str | Path] | None = None,
+    plugin_search_paths: Sequence[str | os.PathLike[str]] | None = None,
     view_providers: Sequence[ViewProvider] | None = None,
 ) -> str:
     """Convenience function to render an AST `Node` into HTML5 or XHTML."""
@@ -486,3 +545,36 @@ def render(
         view_providers=view_providers,
     )
     return renderer.render(node, context=context)
+
+
+def render_source(
+    source: str,
+    *,
+    base_dir: str | os.PathLike[str] | None = None,
+    strict_parse: bool = True,
+    target_format: TargetFormat = "html5",
+    search_paths: Sequence[str | os.PathLike[str]] | None = None,
+    strict: bool = False,
+    validate_templates: bool = True,
+    max_depth: int = 500,
+    highlighter: HighlighterCallable | None = None,
+    context: dict[str, Any] | None = None,
+    static_url_prefix: str = "/",
+    plugin_search_paths: Sequence[str | os.PathLike[str]] | None = None,
+    view_providers: Sequence[ViewProvider] | None = None,
+) -> str:
+    """Parse AsciiDoc *source* and render the resulting `Document` into HTML5 or XHTML."""
+    doc = parse(source, base_dir=base_dir, strict=strict_parse)
+    return render(
+        doc,
+        target_format=target_format,
+        search_paths=search_paths,
+        strict=strict,
+        validate_templates=validate_templates,
+        max_depth=max_depth,
+        highlighter=highlighter,
+        context=context,
+        static_url_prefix=static_url_prefix,
+        plugin_search_paths=plugin_search_paths,
+        view_providers=view_providers,
+    )

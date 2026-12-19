@@ -1,6 +1,8 @@
+import os
 from pathlib import Path
 
 import pytest
+from asciidoctrine import AsciiDocError, SourceSpan
 from asciidoctrine.nodes import (
     BlockNode,
     Image,
@@ -11,16 +13,64 @@ from asciidoctrine.nodes import (
     Text,
 )
 
-from asciidoctype import AsciiDoctypeRenderer, AsciiDoctypeRenderingError
+import asciidoctype
+from asciidoctype import (
+    AsciiDoctypeError,
+    AsciiDoctypeRenderer,
+    AsciiDoctypeRenderingError,
+    AsciiDoctypeSecurityError,
+    ViewSpec,
+    clear_caches,
+    render,
+    render_source,
+)
 from asciidoctype.exceptions import (
     AsciiDoctypeRenderingError as AsciiDoctypeRenderingErrorFromExceptions,
 )
 
 
-def test_asciidoctype_rendering_error_import():
-    """Test AsciiDoctypeRenderingError can be imported from exceptions and top level."""
-    assert issubclass(AsciiDoctypeRenderingError, Exception)
+def test_asciidoctype_error_hierarchy_and_exports():
+    """Test AsciiDoctypeError hierarchy and top-level __all__ exports."""
+    assert issubclass(AsciiDoctypeError, AsciiDocError)
+    assert issubclass(AsciiDoctypeRenderingError, AsciiDoctypeError)
+    assert issubclass(AsciiDoctypeSecurityError, AsciiDoctypeRenderingError)
     assert AsciiDoctypeRenderingError is AsciiDoctypeRenderingErrorFromExceptions
+
+    for name in (
+        "__version__",
+        "AsciiDoctypeError",
+        "ViewSpec",
+        "lint_template_source",
+        "audit_template_directory",
+        "clear_caches",
+        "render_source",
+    ):
+        assert name in asciidoctype.__all__
+
+    assert "clear_loader_cache" not in asciidoctype.__all__
+    assert "clear_audit_cache" not in asciidoctype.__all__
+    assert not hasattr(asciidoctype, "clear_loader_cache")
+    assert not hasattr(asciidoctype, "clear_audit_cache")
+
+
+def test_rendering_error_node_and_span_defaults():
+    """Test AsciiDoctypeRenderingError attaches node and defaults span from node.location."""
+    span = SourceSpan(start_line=4, start_col=2, end_line=4, end_col=10, file="doc.adoc")
+    node = Paragraph([Text("hello")])
+    node.location = span
+
+    err = AsciiDoctypeRenderingError("boom", node=node)
+    assert err.node is node
+    assert err.span == span
+    assert err.message == "boom"
+
+    explicit_span = SourceSpan(start_line=9, start_col=1, end_line=9, end_col=3)
+    err_explicit = AsciiDoctypeRenderingError("boom", node=node, span=explicit_span)
+    assert err_explicit.span == explicit_span
+
+    err_empty = AsciiDoctypeRenderingError("plain")
+    assert err_empty.node is None
+    assert err_empty.span is None
 
 
 def test_renderer_initialization_html5():
@@ -170,7 +220,7 @@ def test_render_invalid_node():
 
 
 def test_render_error_wrapping():
-    """Test that rendering errors are wrapped in AsciiDoctypeRenderingError."""
+    """Test rendering errors are wrapped in location-aware AsciiDoctypeRenderingError."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
 
     class BrokenTemplate:
@@ -182,8 +232,43 @@ def test_render_error_wrapping():
     broken_node.name = "broken"
     with pytest.raises(AsciiDoctypeRenderingError) as exc_info:
         renderer.render(broken_node)
-    assert "Critical rendering failure" in str(exc_info.value)
-    assert "broken" in str(exc_info.value)
+    msg = str(exc_info.value)
+    assert msg == "Failed to render BlockNode (broken) (format='html5'): Template broke"
+    assert exc_info.value.node is broken_node
+    assert exc_info.value.span is None
+
+
+def test_render_error_wrapping_with_source_span():
+    """Test render() error diagnostics include file:line:col or line:col when SourceSpan is set."""
+    renderer = AsciiDoctypeRenderer(target_format="html5")
+
+    class BrokenTemplate:
+        def __call__(self, **kwargs):
+            raise RuntimeError("boom")
+
+    renderer.loader = {"paragraph.html": BrokenTemplate()}  # type: ignore[assignment]
+
+    span_with_file = SourceSpan(
+        start_line=12, start_col=3, end_line=12, end_col=8, file="intro.adoc"
+    )
+    node_with_file = Paragraph([Text("hi")])
+    node_with_file.location = span_with_file
+    with pytest.raises(AsciiDoctypeRenderingError) as exc_info:
+        renderer.render(node_with_file)
+    assert (
+        str(exc_info.value)
+        == "Failed to render Paragraph at intro.adoc:12:3 (format='html5'): boom"
+    )
+    assert exc_info.value.node is node_with_file
+    assert exc_info.value.span == span_with_file
+
+    span_no_file = SourceSpan(start_line=7, start_col=1, end_line=7, end_col=5, file=None)
+    node_no_file = Paragraph([Text("hi")])
+    node_no_file.location = span_no_file
+    with pytest.raises(AsciiDoctypeRenderingError) as exc_info_no_file:
+        renderer.render(node_no_file)
+    assert str(exc_info_no_file.value) == "Failed to render Paragraph at 7:1 (format='html5'): boom"
+    assert exc_info_no_file.value.span == span_no_file
 
 
 def test_loader_caching_identical_search_paths():
@@ -356,3 +441,83 @@ def test_search_paths_deduplication(tmp_path):
     )
     occurrences = [p for p in renderer.search_paths if p.resolve() == plugin_dir.resolve()]
     assert len(occurrences) == 1
+
+
+def test_keyword_only_signatures():
+    """Verify AsciiDoctypeRenderer.__init__ and render() enforce keyword-only options."""
+    node = Paragraph([Text("hi")])
+    with pytest.raises(TypeError):
+        AsciiDoctypeRenderer("html5")  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        render(node, "html5")  # type: ignore[misc]
+
+
+def test_pathlike_search_paths(tmp_path: Path):
+    """Verify custom os.PathLike[str] objects work in search_paths and plugin_search_paths."""
+
+    class CustomPath:
+        def __init__(self, path: Path) -> None:
+            self._path = path
+
+        def __fspath__(self) -> str:
+            return os.fspath(self._path)
+
+    user_dir = tmp_path / "user"
+    plugin_dir = tmp_path / "plugin"
+    user_dir.mkdir()
+    plugin_dir.mkdir()
+    (user_dir / "paragraph.html").write_text('<p class="pathlike">${node.plain_text}</p>')
+
+    renderer = AsciiDoctypeRenderer(
+        search_paths=[CustomPath(user_dir)],
+        plugin_search_paths=[CustomPath(plugin_dir)],
+    )
+    output = renderer.render(Paragraph([Text("PathLike works")]))
+    assert '<p class="pathlike">PathLike works</p>' in output
+
+
+def test_render_source_one_shot(tmp_path: Path):
+    """Verify render_source() parses AsciiDoc source and renders Document output."""
+    html = render_source("= Guide\n\nHello *world*.\n")
+    assert "Guide" in html
+    assert "<strong>world</strong>" in html
+
+    xhtml = render_source("Paragraph text.\n", target_format="xhtml")
+    assert "<p>Paragraph text.</p>" in xhtml
+
+    inc = tmp_path / "snippet.adoc"
+    inc.write_text("Included line.\n", encoding="utf-8")
+    included_html = render_source("include::snippet.adoc[]\n", base_dir=tmp_path)
+    assert "Included line." in included_html
+
+
+def test_clear_caches_clears_loader_and_audit_caches(tmp_path: Path):
+    """Verify unified clear_caches() clears both _LOADER_CACHE and _audit_cache."""
+    from asciidoctype.linter import _audit_cache
+    from asciidoctype.renderer import _LOADER_CACHE
+
+    clear_caches()
+    assert len(_LOADER_CACHE) == 0
+    assert len(_audit_cache) == 0
+
+    custom_dir = tmp_path / "theme"
+    custom_dir.mkdir()
+    (custom_dir / "paragraph.html").write_text("<p>${node.plain_text}</p>", encoding="utf-8")
+
+    AsciiDoctypeRenderer(search_paths=[custom_dir])
+    assert len(_LOADER_CACHE) > 0
+    assert len(_audit_cache) > 0
+
+    clear_caches()
+    assert len(_LOADER_CACHE) == 0
+    assert len(_audit_cache) == 0
+
+
+def test_view_spec_defaults():
+    """Verify ViewSpec frozen/slotted dataclass fields and default language."""
+    spec = ViewSpec(id="ast", label="AST", content="<pre/>")
+    assert spec.id == "ast"
+    assert spec.label == "AST"
+    assert spec.content == "<pre/>"
+    assert spec.language == ""
+    assert not hasattr(spec, "__dict__")

@@ -5,6 +5,7 @@ AsciiDoc Abstract Semantic Graph (ASG) structures.
 """
 
 from .exceptions import (
+    AsciiDoctypeError,
     AsciiDoctypeRenderingError,
     AsciiDoctypeSecurityError,
     AsciiDoctypeSecurityWarning,
@@ -13,7 +14,8 @@ from .linter import (
     TemplateFinding,
     audit_search_paths,
     audit_template,
-    clear_audit_cache,
+    audit_template_directory,
+    lint_template_source,
     trusted_markup,
 )
 from .renderer import (
@@ -21,14 +23,18 @@ from .renderer import (
     HighlighterCallable,
     TargetFormat,
     ViewProvider,
-    clear_loader_cache,
+    ViewSpec,
+    clear_caches,
     render,
+    render_source,
 )
 
 __version__ = "0.2.0a1"
 
 
 __all__ = [
+    "__version__",
+    "AsciiDoctypeError",
     "AsciiDoctypeRenderer",
     "AsciiDoctypeRenderingError",
     "AsciiDoctypeSecurityError",
@@ -37,10 +43,13 @@ __all__ = [
     "TargetFormat",
     "TemplateFinding",
     "ViewProvider",
+    "ViewSpec",
     "audit_search_paths",
     "audit_template",
-    "clear_audit_cache",
-    "clear_loader_cache",
+    "audit_template_directory",
+    "clear_caches",
+    "lint_template_source",
     "render",
+    "render_source",
     "trusted_markup",
 ]
