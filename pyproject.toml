@@ -49,6 +49,7 @@ dev = [
     "mypy>=1.0.0",
     "pre-commit>=3.0.0",
 ]
+docs = ["golem-docs>=0.2.0a1"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/asciidoctype"]
@@ -64,6 +65,8 @@ lint = "ruff check {args:src tests}"
 format = "ruff format {args:src tests}"
 typecheck = "mypy src/asciidoctype"
 lock = "uv lock && uv export --format pylock.toml -o pylock.toml"
+docs-build = "golem build --clean {args}"
+docs-serve = "golem serve {args}"
 
 
 
@@ -94,4 +97,32 @@ norecursedirs = [".*", "build", "dist", "{arch}", "*.egg", ".venv", "venv"]
 
 [tool.coverage.report]
 fail_under = 95
+
+[tool.golem.site]
+title = "AsciiDoctype Documentation"
+author = "Michael R. Bernstein"
+
+[tool.golem.build]
+content_dir = "docs"
+output_dir = "dist"
+theme = "malachite"
+
+[tool.golem.plugins]
+plugins = [
+    "golem.plugins.apidoc",
+    "golem.plugins.source_links:SourceLinksPlugin",
+    "golem.plugins.nav_helpers:NavigationHelpersPlugin",
+]
+
+[tool.golem.plugins.source_links]
+branch = "main"
+docs_dir = "docs"
+
+[tool.golem.plugins.nav_helpers]
+home_title = "Home"
+
+[tool.golem.api]
+packages = ["asciidoctype"]
+output_dir = "api"
+max_resolve_depth = 0
 
