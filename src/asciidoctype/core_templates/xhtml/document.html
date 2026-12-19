@@ -1,24 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
 <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en"
-      tal:define="doc_title python:ctx['get_document_title'](node);
-                  has_title python:bool(doc_title)">
+      tal:define="doc_title node.document_title;
+                  has_title python:bool(doc_title and doc_title.strip());
+                  title_node python:(node.header.title if (node.header and node.header.title) else node.title)">
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
     <title tal:content="doc_title or 'Document'"></title>
 </head>
 <body>
     <div id="header" tal:condition="has_title">
-        <h1 tal:content="doc_title"></h1>
+        <h1><tal:block tal:repeat="inline title_node.inlines" tal:replace="structure renderer.render(inline, ctx)" /></h1>
     </div>
     <div id="content">
-        <tal:block tal:repeat="block node.get('blocks', [])"
+        <tal:block tal:repeat="block node.blocks"
                    tal:replace="structure renderer.render(block, ctx)" />
     </div>
-    <div id="footnotes" tal:condition="node.get('footnotes')">
+    <div id="footnotes" tal:condition="node.footnotes">
         <hr />
-        <div tal:repeat="fn node.get('footnotes', [])" class="footnote" tal:attributes="id string:_footnotedef_${fn.get('index', fn.get('number', ''))}">
-            <a tal:attributes="href string:#_footnote_${fn.get('id') or fn.get('index') or fn.get('number', '')}" tal:content="fn.get('index', fn.get('number', ''))">1</a>. <tal:block tal:condition="fn.get('inlines')" tal:repeat="inline fn.get('inlines', [])" tal:replace="structure renderer.render(inline, ctx)" /><tal:block tal:condition="not:fn.get('inlines')" tal:content="fn.get('text', fn.get('value', ''))" />
+        <div tal:repeat="fn node.footnotes" class="footnote" tal:attributes="id string:_footnotedef_${fn.index}">
+            <a tal:attributes="href string:#_footnote_${fn.id or fn.index}" tal:content="fn.index">1</a>. <tal:block tal:condition="fn.inlines" tal:repeat="inline fn.inlines" tal:replace="structure renderer.render(inline, ctx)" /><tal:block tal:condition="not:fn.inlines" tal:content="fn.text" />
         </div>
     </div>
 </body>

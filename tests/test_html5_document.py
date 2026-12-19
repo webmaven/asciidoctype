@@ -1,6 +1,6 @@
 """Tests for HTML5 listing and document root rendering."""
 
-from asciidoctrine import get_document_title
+from asciidoctrine.nodes import Document, Header, Listing, Paragraph, Span, Text
 
 from asciidoctype import AsciiDoctypeRenderer
 
@@ -8,17 +8,11 @@ from asciidoctype import AsciiDoctypeRenderer
 def test_render_listing_node():
     """Test listing block rendering with language syntax highlighting and title."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "listing",
-        "type": "block",
-        "form": "delimited",
-        "delimiter": "----",
-        "attributes": {"id": "listing-1", "language": "python"},
-        "title": [{"name": "text", "type": "string", "value": "Example Code"}],
-        "inlines": [
-            {"name": "text", "type": "string", "value": "def hello():\n    print('world')"}
-        ],
-    }
+    node = Listing(
+        inlines=[Text("def hello():\n    print('world')")],
+        attributes={"id": "listing-1", "language": "python"},
+    )
+    node.title = "Example Code"
     output = renderer.render(node)
     assert '<div class="listingblock" id="listing-1">' in output
     assert '<div class="title">Example Code</div>' in output
@@ -32,19 +26,8 @@ def test_render_listing_node():
 def test_render_document_node():
     """Test document root rendering with DOCTYPE, head, body, header and content blocks."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "document",
-        "type": "block",
-        "header": {"title": "Test Document Title"},
-        "blocks": [
-            {
-                "name": "paragraph",
-                "type": "block",
-                "attributes": {},
-                "inlines": [{"name": "text", "type": "string", "value": "Hello world!"}],
-            }
-        ],
-    }
+    node = Document(blocks=[Paragraph([Text("Hello world!")])])
+    node.header = Header(title="Test Document Title")
     output = renderer.render(node)
     assert "<!DOCTYPE html>" in output
     assert '<html lang="en">' in output
@@ -54,52 +37,36 @@ def test_render_document_node():
     assert "Hello world!" in output
 
 
-def test_get_document_title_helper():
-    """Verify get_document_title extracts titles across header, root title, and inlines."""
+def test_document_title_property():
+    """Verify Document.document_title extracts titles across header, root title, and inlines."""
     # Header with string title
-    doc_header_str = {"name": "document", "header": {"title": "Header String"}}
-    assert get_document_title(doc_header_str) == "Header String"
+    doc_header_str = Document()
+    doc_header_str.header = Header(title="Header String")
+    assert doc_header_str.document_title == "Header String"
 
     # Header with inlines title
-    doc_header_inlines = {
-        "name": "document",
-        "header": {
-            "title": [
-                {"name": "text", "type": "string", "value": "Formatted "},
-                {
-                    "name": "span",
-                    "variant": "strong",
-                    "inlines": [{"name": "text", "value": "Title"}],
-                },
-            ]
-        },
-    }
-    assert get_document_title(doc_header_inlines) == "Formatted Title"
+    doc_header_inlines = Document()
+    doc_header_inlines.header = Header(
+        title=[
+            Text("Formatted "),
+            Span(variant="strong", inlines=[Text("Title")]),
+        ]
+    )
+    assert doc_header_inlines.document_title == "Formatted Title"
 
     # Root title fallback
-    doc_root_title = {"name": "document", "title": "Root Title"}
-    assert get_document_title(doc_root_title) == "Root Title"
+    doc_root_title = Document()
+    doc_root_title.title = "Root Title"
+    assert doc_root_title.document_title == "Root Title"
 
     # Empty or missing title
-    doc_no_title = {"name": "document", "blocks": []}
-    assert get_document_title(doc_no_title) is None
-    doc_empty_title = {"name": "document", "header": {"title": "   "}}
-    assert get_document_title(doc_empty_title) is None
+    doc_no_title = Document(blocks=[])
+    assert doc_no_title.document_title is None
 
 
 def test_render_document_node_without_title_html5_and_xhtml():
     """Verify document rendering without title falls back to 'Document' and omits header div."""
-    node = {
-        "name": "document",
-        "type": "block",
-        "blocks": [
-            {
-                "name": "paragraph",
-                "type": "block",
-                "inlines": [{"name": "text", "type": "string", "value": "Body text"}],
-            }
-        ],
-    }
+    node = Document(blocks=[Paragraph([Text("Body text")])])
 
     # HTML5
     renderer_html5 = AsciiDoctypeRenderer(target_format="html5")

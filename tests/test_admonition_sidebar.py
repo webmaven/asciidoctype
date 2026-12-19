@@ -1,23 +1,17 @@
 """Tests for admonition and sidebar node rendering in HTML5 and XHTML."""
 
+from asciidoctrine.nodes import Admonition, Paragraph, Sidebar, Text
+
 from asciidoctype import AsciiDoctypeRenderer
 
 
 def test_render_admonition_html5():
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "admonition",
-        "type": "block",
-        "variant": "note",
-        "title": [{"name": "text", "type": "string", "value": "Note Title"}],
-        "blocks": [
-            {
-                "name": "paragraph",
-                "type": "block",
-                "inlines": [{"name": "text", "type": "string", "value": "Note body."}],
-            }
-        ],
-    }
+    node = Admonition(
+        variant="note",
+        blocks=[Paragraph([Text("Note body.")])],
+    )
+    node.title = "Note Title"
     output = renderer.render(node)
     assert 'class="admonitionblock note"' in output
     assert "Note Title" in output
@@ -27,19 +21,11 @@ def test_render_admonition_html5():
 
 def test_render_sidebar_xhtml():
     renderer = AsciiDoctypeRenderer(target_format="xhtml")
-    node = {
-        "name": "sidebar",
-        "type": "block",
-        "attributes": {"id": "sidebar-1"},
-        "title": [{"name": "text", "type": "string", "value": "Sidebar Title"}],
-        "blocks": [
-            {
-                "name": "paragraph",
-                "type": "block",
-                "inlines": [{"name": "text", "type": "string", "value": "Sidebar text."}],
-            }
-        ],
-    }
+    node = Sidebar(
+        blocks=[Paragraph([Text("Sidebar text.")])],
+        attributes={"id": "sidebar-1"},
+    )
+    node.title = "Sidebar Title"
     output = renderer.render(node)
     assert 'class="sidebarblock"' in output
     assert 'id="sidebar-1"' in output

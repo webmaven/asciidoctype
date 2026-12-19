@@ -5,6 +5,42 @@ import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 
 import pytest
+from asciidoctrine.nodes import (
+    Admonition,
+    Audio,
+    Break,
+    Button,
+    Callout,
+    CalloutList,
+    CalloutListItem,
+    Collapsible,
+    DescriptionList,
+    DescriptionListItem,
+    DescriptionListTerm,
+    Document,
+    Example,
+    Image,
+    InlineImage,
+    Kbd,
+    List,
+    Listing,
+    ListItem,
+    Literal,
+    Menu,
+    Open,
+    Paragraph,
+    Quote,
+    Ref,
+    Section,
+    Sidebar,
+    Span,
+    Table,
+    TableCell,
+    TableRow,
+    Text,
+    Verse,
+    Video,
+)
 
 from asciidoctype import AsciiDoctypeRenderer
 
@@ -84,26 +120,16 @@ def validate_markup(output: str, target_format: str) -> None:
 @pytest.mark.parametrize("target_format", ["html5", "xhtml"])
 def test_matrix_document_and_section(target_format: str):
     renderer = AsciiDoctypeRenderer(target_format=target_format)
-    node = {
-        "name": "document",
-        "type": "block",
-        "title": [{"name": "text", "type": "string", "value": "Document Title"}],
-        "blocks": [
-            {
-                "name": "section",
-                "type": "block",
-                "level": 1,
-                "title": [{"name": "text", "type": "string", "value": "Section One"}],
-                "blocks": [
-                    {
-                        "name": "paragraph",
-                        "type": "block",
-                        "inlines": [{"name": "text", "type": "string", "value": "Paragraph text"}],
-                    }
-                ],
-            }
-        ],
-    }
+    node = Document(
+        blocks=[
+            Section(
+                level=1,
+                title="Section One",
+                blocks=[Paragraph([Text("Paragraph text")])],
+            )
+        ]
+    )
+    node.title = "Document Title"
     output = renderer.render(node)
     assert "Document Title" in output
     assert "Section One" in output
@@ -115,102 +141,28 @@ def test_matrix_document_and_section(target_format: str):
 def test_matrix_blocks_core(target_format: str):
     renderer = AsciiDoctypeRenderer(target_format=target_format)
 
+    sidebar = Sidebar(blocks=[Paragraph([Text("Sidebar body")])])
+    sidebar.title = "Sidebar Title"
+
+    example = Example(blocks=[Paragraph([Text("Example content")])])
+    example.title = "Example Title"
+
+    listing = Listing(
+        inlines=[Text("def hello():\n    return 'world'")],
+        attributes={"language": "python"},
+    )
+    listing.title = "Code snippet"
+
     nodes = [
-        {
-            "name": "admonition",
-            "type": "block",
-            "variant": "note",
-            "blocks": [
-                {
-                    "name": "paragraph",
-                    "type": "block",
-                    "inlines": [{"name": "text", "value": "Note text"}],
-                }
-            ],
-        },
-        {
-            "name": "sidebar",
-            "type": "block",
-            "title": [{"name": "text", "value": "Sidebar Title"}],
-            "blocks": [
-                {
-                    "name": "paragraph",
-                    "type": "block",
-                    "inlines": [{"name": "text", "value": "Sidebar body"}],
-                }
-            ],
-        },
-        {
-            "name": "example",
-            "type": "block",
-            "title": [{"name": "text", "value": "Example Title"}],
-            "blocks": [
-                {
-                    "name": "paragraph",
-                    "type": "block",
-                    "inlines": [{"name": "text", "value": "Example content"}],
-                }
-            ],
-        },
-        {
-            "name": "quote",
-            "type": "block",
-            "attribution": [{"name": "text", "value": "Author Name"}],
-            "blocks": [
-                {
-                    "name": "paragraph",
-                    "type": "block",
-                    "inlines": [{"name": "text", "value": "Quote text"}],
-                }
-            ],
-        },
-        {
-            "name": "verse",
-            "type": "block",
-            "attribution": [{"name": "text", "value": "Poet"}],
-            "blocks": [
-                {
-                    "name": "paragraph",
-                    "type": "block",
-                    "inlines": [{"name": "text", "value": "Verse line"}],
-                }
-            ],
-        },
-        {
-            "name": "open",
-            "type": "block",
-            "blocks": [
-                {
-                    "name": "paragraph",
-                    "type": "block",
-                    "inlines": [{"name": "text", "value": "Open block content"}],
-                }
-            ],
-        },
-        {
-            "name": "collapsible",
-            "type": "block",
-            "title": [{"name": "text", "value": "Click to expand"}],
-            "blocks": [
-                {
-                    "name": "paragraph",
-                    "type": "block",
-                    "inlines": [{"name": "text", "value": "Hidden details"}],
-                }
-            ],
-        },
-        {
-            "name": "listing",
-            "type": "block",
-            "attributes": {"language": "python"},
-            "title": [{"name": "text", "value": "Code snippet"}],
-            "inlines": [{"name": "text", "value": "def hello():\n    return 'world'"}],
-        },
-        {
-            "name": "literal",
-            "type": "block",
-            "inlines": [{"name": "text", "value": "Literal monospaced block"}],
-        },
+        Admonition(variant="note", blocks=[Paragraph([Text("Note text")])]),
+        sidebar,
+        example,
+        Quote(blocks=[Paragraph([Text("Quote text")])], attribution="Author Name"),
+        Verse(blocks=[Paragraph([Text("Verse line")])], attribution="Poet"),
+        Open(blocks=[Paragraph([Text("Open block content")])]),
+        Collapsible(title="Click to expand", blocks=[Paragraph([Text("Hidden details")])]),
+        listing,
+        Literal(inlines=[Text("Literal monospaced block")]),
     ]
 
     for node in nodes:
@@ -224,69 +176,36 @@ def test_matrix_lists(target_format: str):
     renderer = AsciiDoctypeRenderer(target_format=target_format)
 
     # Unordered / Ordered list
-    list_node = {
-        "name": "list",
-        "type": "block",
-        "variant": "unordered",
-        "items": [
-            {
-                "name": "listItem",
-                "type": "block",
-                "inlines": [{"name": "text", "value": "Item 1"}],
-            },
-            {
-                "name": "listItem",
-                "type": "block",
-                "inlines": [{"name": "text", "value": "Item 2"}],
-            },
+    list_node = List(
+        variant="unordered",
+        marker="*",
+        items=[
+            ListItem(marker="*", principal=[Text("Item 1")]),
+            ListItem(marker="*", principal=[Text("Item 2")]),
         ],
-    }
+    )
     out_list = renderer.render(list_node)
     assert '<ul class="ulist">' in out_list or "<ul>" in out_list
     assert "<li>Item 1</li>" in out_list
     validate_markup(out_list, target_format)
 
     # Description list
-    dlist_node = {
-        "name": "descriptionList",
-        "type": "block",
-        "items": [
-            {
-                "name": "descriptionListItem",
-                "type": "block",
-                "terms": [
-                    {
-                        "name": "descriptionListTerm",
-                        "type": "inline",
-                        "inlines": [{"name": "text", "value": "Term 1"}],
-                    }
-                ],
-                "description": [
-                    {
-                        "name": "paragraph",
-                        "type": "block",
-                        "inlines": [{"name": "text", "value": "Desc 1"}],
-                    }
-                ],
-            }
-        ],
-    }
+    dlist_node = DescriptionList(
+        items=[
+            DescriptionListItem(
+                terms=[DescriptionListTerm([Text("Term 1")])],
+                blocks=[Paragraph([Text("Desc 1")])],
+            )
+        ]
+    )
     out_dlist = renderer.render(dlist_node)
     assert "<dl" in out_dlist
     validate_markup(out_dlist, target_format)
 
     # Callout list
-    colist_node = {
-        "name": "calloutList",
-        "type": "block",
-        "items": [
-            {
-                "name": "calloutListItem",
-                "type": "block",
-                "inlines": [{"name": "text", "value": "Callout description 1"}],
-            }
-        ],
-    }
+    colist_node = CalloutList(
+        items=[CalloutListItem(number=1, principal=[Text("Callout description 1")])]
+    )
     out_colist = renderer.render(colist_node)
     assert '<ol class="colist"' in out_colist or "<ol" in out_colist
     validate_markup(out_colist, target_format)
@@ -295,58 +214,24 @@ def test_matrix_lists(target_format: str):
 @pytest.mark.parametrize("target_format", ["html5", "xhtml"])
 def test_matrix_table(target_format: str):
     renderer = AsciiDoctypeRenderer(target_format=target_format)
-    table_node = {
-        "name": "table",
-        "type": "block",
-        "title": [{"name": "text", "value": "Test Table"}],
-        "attributes": {"options": "header"},
-        "rows": [
-            {
-                "name": "row",
-                "type": "block",
-                "cells": [
-                    {
-                        "name": "cell",
-                        "type": "block",
-                        "inlines": [{"name": "text", "value": "Col A"}],
-                    },
-                    {
-                        "name": "cell",
-                        "type": "block",
-                        "inlines": [{"name": "text", "value": "Col B"}],
-                    },
-                ],
-            },
-            {
-                "name": "row",
-                "type": "block",
-                "cells": [
-                    {
-                        "name": "cell",
-                        "type": "block",
-                        "blocks": [
-                            {
-                                "name": "paragraph",
-                                "type": "block",
-                                "inlines": [{"name": "text", "value": "Data 1"}],
-                            }
-                        ],
-                    },
-                    {
-                        "name": "cell",
-                        "type": "block",
-                        "blocks": [
-                            {
-                                "name": "paragraph",
-                                "type": "block",
-                                "inlines": [{"name": "text", "value": "Data 2"}],
-                            }
-                        ],
-                    },
-                ],
-            },
+    table_node = Table(
+        attributes={"options": "header"},
+        rows=[
+            TableRow(
+                cells=[
+                    TableCell(blocks=[Paragraph([Text("Col A")])]),
+                    TableCell(blocks=[Paragraph([Text("Col B")])]),
+                ]
+            ),
+            TableRow(
+                cells=[
+                    TableCell(blocks=[Paragraph([Text("Data 1")])]),
+                    TableCell(blocks=[Paragraph([Text("Data 2")])]),
+                ]
+            ),
         ],
-    }
+    )
+    table_node.title = "Test Table"
     out = renderer.render(table_node)
     assert "<thead>" in out
     assert "<th>Col A</th>" in out
@@ -358,67 +243,24 @@ def test_matrix_table(target_format: str):
 def test_matrix_inlines_and_media(target_format: str):
     renderer = AsciiDoctypeRenderer(target_format=target_format)
 
+    fn_ref = Ref(variant="footnote", target="", inlines=[Text("Note text")])
+    fn_ref.index = 1
+
     inlines = [
-        {
-            "name": "span",
-            "type": "inline",
-            "variant": "strong",
-            "inlines": [{"name": "text", "value": "Bold"}],
-        },
-        {
-            "name": "span",
-            "type": "inline",
-            "variant": "emphasis",
-            "inlines": [{"name": "text", "value": "Italic"}],
-        },
-        {
-            "name": "span",
-            "type": "inline",
-            "variant": "code",
-            "inlines": [{"name": "text", "value": "monospace"}],
-        },
-        {
-            "name": "span",
-            "type": "inline",
-            "variant": "mark",
-            "inlines": [{"name": "text", "value": "highlighted"}],
-        },
-        {
-            "name": "span",
-            "type": "inline",
-            "variant": "subscript",
-            "inlines": [{"name": "text", "value": "2"}],
-        },
-        {
-            "name": "span",
-            "type": "inline",
-            "variant": "superscript",
-            "inlines": [{"name": "text", "value": "10"}],
-        },
-        {"name": "kbd", "type": "inline", "value": ["Ctrl", "Alt", "Del"]},
-        {"name": "button", "type": "inline", "value": "Submit"},
-        {
-            "name": "menu",
-            "type": "inline",
-            "menu": "File",
-            "submenus": ["Export"],
-            "menuitem": "PDF",
-        },
-        {"name": "callout", "type": "inline", "number": 1},
-        {
-            "name": "ref",
-            "type": "inline",
-            "target": "https://example.com",
-            "inlines": [{"name": "text", "value": "Link"}],
-        },
-        {
-            "name": "ref",
-            "type": "inline",
-            "variant": "footnote",
-            "inlines": [{"name": "text", "value": "Note text"}],
-        },
-        {"name": "image", "type": "inline", "target": "icon.png", "attributes": {"alt": "Icon"}},
-        {"name": "break", "type": "inline"},
+        Span(variant="strong", inlines=[Text("Bold")]),
+        Span(variant="emphasis", inlines=[Text("Italic")]),
+        Span(variant="code", inlines=[Text("monospace")]),
+        Span(variant="mark", inlines=[Text("highlighted")]),
+        Span(variant="subscript", inlines=[Text("2")]),
+        Span(variant="superscript", inlines=[Text("10")]),
+        Kbd(["Ctrl", "Alt", "Del"]),
+        Button("Submit"),
+        Menu(menu="File", items=["Export", "PDF"]),
+        Callout(1),
+        Ref(variant="link", target="https://example.com", inlines=[Text("Link")]),
+        fn_ref,
+        InlineImage(target="icon.png", alt="Icon"),
+        Break(),
     ]
 
     for inline in inlines:
@@ -426,28 +268,14 @@ def test_matrix_inlines_and_media(target_format: str):
         assert len(out) > 0
         validate_markup(out, target_format)
 
-    media = [
-        {
-            "name": "image",
-            "type": "block",
-            "target": "photo.jpg",
-            "title": [{"name": "text", "value": "Photo"}],
-        },
-        {
-            "name": "audio",
-            "type": "block",
-            "target": "audio.mp3",
-            "title": [{"name": "text", "value": "Sound"}],
-        },
-        {
-            "name": "video",
-            "type": "block",
-            "target": "video.mp4",
-            "title": [{"name": "text", "value": "Clip"}],
-        },
-    ]
+    photo = Image(target="photo.jpg")
+    photo.title = "Photo"
+    sound = Audio(target="audio.mp3")
+    sound.title = "Sound"
+    clip = Video(target="video.mp4")
+    clip.title = "Clip"
 
-    for m in media:
+    for m in (photo, sound, clip):
         out = renderer.render(m)
         assert len(out) > 0
         validate_markup(out, target_format)

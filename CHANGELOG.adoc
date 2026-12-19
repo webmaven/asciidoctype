@@ -13,6 +13,7 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === Changed
 
+* **Typed `asciidoctrine.Node` Pipeline (Breaking):** Migrated `AsciiDoctypeRenderer`, `asciidoctype.render()`, `ViewProvider`, and all core Chameleon templates (`core_templates/{html5,xhtml}/`) to consume typed `asciidoctrine.Node` instances exclusively (raising `TypeError` on raw ASG `dict` or non-`Node` inputs). Replaced deleted `extract_plain_text`, `get_document_title`, and `partition_table_rows` helpers with `node.plain_text`, `doc.document_title`, `table.partition_rows()`, `ColumnSpec`, and `FootnoteEntry` attributes; shallow-copy `Node` on permissive dangerous-URI sanitization without mutating caller objects.
 * **Documentation Portal (Golem Migration):** Added Golem documentation configuration (`[tool.golem]` in `pyproject.toml`), `docs/` portal, GitHub Pages deployment workflow (`.github/workflows/deploy-docs.yml`), and adopted the shared **Malachite** green/gold theme (`themes/malachite/`).
 
 == [0.2.0a1] - 2026-12-18

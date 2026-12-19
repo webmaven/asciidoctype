@@ -1,4 +1,5 @@
-from asciidoctrine import WorkspaceCatalog, parse_to_asg
+from asciidoctrine import WorkspaceCatalog, parse
+from asciidoctrine.nodes import Collapsible, Paragraph, Text
 
 from asciidoctype import AsciiDoctypeRenderer
 
@@ -10,10 +11,10 @@ audio::sound.mp3[]
 video::clip.mp4[]
 """
     catalog = WorkspaceCatalog()
-    asg = parse_to_asg(text, catalog=catalog, current_file_id="test.adoc")
+    doc = parse(text, catalog=catalog, current_file_id="test.adoc")
 
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    output = renderer.render(asg)
+    output = renderer.render(doc)
 
     assert '<div class="audioblock">' in output
     assert '<audio src="sound.mp3" controls="controls">' in output
@@ -23,20 +24,10 @@ video::clip.mp4[]
 
 def test_render_collapsible_xhtml():
     renderer = AsciiDoctypeRenderer(target_format="xhtml")
-    node = {
-        "name": "collapsible",
-        "type": "block",
-        "title": [{"name": "text", "type": "string", "value": "Details Title"}],
-        "blocks": [
-            {
-                "name": "paragraph",
-                "type": "block",
-                "inlines": [
-                    {"name": "text", "type": "string", "value": "Collapsible content text."}
-                ],
-            }
-        ],
-    }
+    node = Collapsible(
+        title="Details Title",
+        blocks=[Paragraph([Text("Collapsible content text.")])],
+    )
     output = renderer.render(node)
 
     assert '<details class="collapsible">' in output

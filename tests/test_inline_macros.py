@@ -1,6 +1,7 @@
 """TCK Integration tests for inline macros and break nodes in HTML5 and XHTML."""
 
-from asciidoctrine import WorkspaceCatalog, parse_to_asg
+from asciidoctrine import WorkspaceCatalog, parse
+from asciidoctrine.nodes import Break, Callout, PageBreak, ThematicBreak
 
 from asciidoctype import AsciiDoctypeRenderer
 
@@ -14,10 +15,10 @@ btn:[Save]
 menu:File[Save]
 """
     catalog = WorkspaceCatalog()
-    asg = parse_to_asg(text, catalog=catalog, current_file_id="test.adoc")
+    doc = parse(text, catalog=catalog, current_file_id="test.adoc")
 
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    output = renderer.render(asg)
+    output = renderer.render(doc)
 
     assert "<kbd>Ctrl</kbd>" in output
     assert "<kbd>S</kbd>" in output
@@ -30,10 +31,10 @@ menu:File[Save]
 def test_render_breaks_and_callout_xhtml():
     renderer = AsciiDoctypeRenderer(target_format="xhtml")
 
-    node_break = {"name": "break", "type": "inline"}
-    node_thematic = {"name": "thematic_break", "type": "block"}
-    node_page = {"name": "page_break", "type": "block"}
-    node_callout = {"name": "callout", "type": "inline", "number": 1}
+    node_break = Break()
+    node_thematic = ThematicBreak()
+    node_page = PageBreak()
+    node_callout = Callout(1)
 
     out_break = renderer.render(node_break)
     out_thematic = renderer.render(node_thematic)

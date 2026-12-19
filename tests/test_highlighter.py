@@ -1,7 +1,6 @@
 """Tests for syntax highlighter callable support and helpers in AsciiDoctypeRenderer."""
 
-from asciidoctrine import extract_plain_text
-from asciidoctrine.nodes import Paragraph, Text
+from asciidoctrine.nodes import BlockNode, Callout, Listing, Open, Paragraph, Span, Text
 
 from asciidoctype import AsciiDoctypeRenderer, HighlighterCallable
 
@@ -23,67 +22,55 @@ def test_renderer_highlighter_initialization():
     assert renderer.highlighter is custom_highlighter
 
 
-def test_renderer_extract_text():
-    """Verify extract_plain_text from asciidoctrine extracts plain text from value or inlines."""
-    # Leaf with value
-    node_val = {"name": "source", "value": "print('hello')"}
-    assert extract_plain_text(node_val) == "print('hello')"
+def test_node_plain_text():
+    """Verify Node.plain_text extracts plain text across leaf, inline, and container nodes."""
+    # Single Text child
+    node_val = Listing([Text("print('hello')")])
+    assert node_val.plain_text == "print('hello')"
 
     # Inlines list
-    node_inlines = {
-        "name": "source",
-        "inlines": [
-            {"name": "text", "value": "def foo():\n"},
-            {"name": "text", "value": "    return 42"},
-        ],
-    }
-    assert extract_plain_text(node_inlines) == "def foo():\n    return 42"
+    node_inlines = Listing(
+        [
+            Text("def foo():\n"),
+            Text("    return 42"),
+        ]
+    )
+    assert node_inlines.plain_text == "def foo():\n    return 42"
 
     # Nested inlines
-    node_nested = {
-        "name": "source",
-        "inlines": [
-            {
-                "name": "span",
-                "inlines": [{"name": "text", "value": "echo "}],
-            },
-            {"name": "text", "value": "done"},
-        ],
-    }
-    assert extract_plain_text(node_nested) == "echo done"
-
-    # Empty / non-dict / string node
-    assert extract_plain_text("direct string") == "direct string"
-    assert extract_plain_text({}) == ""
-    assert extract_plain_text(None) == ""
+    node_nested = Paragraph(
+        [
+            Span(variant="strong", inlines=[Text("echo ")]),
+            Text("done"),
+        ]
+    )
+    assert node_nested.plain_text == "echo done"
 
     # Callout node
-    callout_node = {"name": "callout", "value": 1}
-    assert extract_plain_text(callout_node) == "<1>"
+    callout_node = Callout(1)
+    assert callout_node.plain_text == "<1>"
 
     # Block container with nested paragraphs
-    blocks_node = {
-        "name": "open",
-        "blocks": [
-            {"name": "paragraph", "inlines": [{"name": "text", "value": "Line 1"}]},
-            {"name": "paragraph", "inlines": [{"name": "text", "value": "Line 2"}]},
-        ],
-    }
-    assert extract_plain_text(blocks_node) == "Line 1\nLine 2"
+    blocks_node = Open(
+        [
+            Paragraph([Text("Line 1")]),
+            Paragraph([Text("Line 2")]),
+        ]
+    )
+    assert blocks_node.plain_text == "Line 1\nLine 2"
 
     # AST Node instance
     ast_para = Paragraph([Text("Hello AST")])
-    assert extract_plain_text(ast_para) == "Hello AST"
+    assert ast_para.plain_text == "Hello AST"
 
 
 def test_renderer_highlight_code():
     """Verify highlight_code delegates to configured highlighter."""
     renderer_no_hl = AsciiDoctypeRenderer()
-    node = {
-        "name": "source",
-        "attributes": {"language": "python"},
-        "value": "print('test')",
-    }
+    node = Listing(
+        inlines=[Text("print('test')")],
+        attributes={"language": "python"},
+    )
     assert renderer_no_hl.highlight_code(node) is None
 
     def sample_highlighter(code: str, lang: str):
@@ -95,20 +82,16 @@ def test_renderer_highlight_code():
     assert renderer_hl.highlight_code(node) == "<pre class=\"py\">print('test')</pre>"
 
     # Unsupported lang returns None
-    ruby_node = {
-        "name": "source",
-        "attributes": {"language": "ruby"},
-        "value": "puts 'test'",
-    }
+    ruby_node = Listing(
+        inlines=[Text("puts 'test'")],
+        attributes={"language": "ruby"},
+    )
     assert renderer_hl.highlight_code(ruby_node) is None
 
-    # Language from root attribute fallback
-    node_root_lang = {
-        "name": "source",
-        "language": "python",
-        "value": "x = 1",
-    }
-    assert renderer_hl.highlight_code(node_root_lang) == '<pre class="py">x = 1</pre>'
+    # Language set via property setter
+    node_prop_lang = Listing(inlines=[Text("x = 1")])
+    node_prop_lang.language = "python"
+    assert renderer_hl.highlight_code(node_prop_lang) == '<pre class="py">x = 1</pre>'
 
 
 def test_renderer_highlight_code_exception_fallback():
@@ -118,23 +101,19 @@ def test_renderer_highlight_code_exception_fallback():
         raise RuntimeError("Highlighting failed")
 
     renderer = AsciiDoctypeRenderer(highlighter=failing_highlighter)
-    node = {
-        "name": "source",
-        "attributes": {"language": "python"},
-        "value": "print('fail')",
-    }
+    node = Listing(
+        inlines=[Text("print('fail')")],
+        attributes={"language": "python"},
+    )
     assert renderer.highlight_code(node) is None
 
 
 def test_render_source_node_fallback_to_listing():
     """Verify 'source' node resolves candidates ['source.html', 'listing.html']."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "source",
-        "type": "block",
-        "attributes": {"language": "python"},
-        "value": "print('hello')",
-    }
+    node = BlockNode(attributes={"language": "python"})
+    node.name = "source"
+    node.inlines = [Text("print('hello')")]  # type: ignore[attr-defined]
     output = renderer.render(node)
     # listing.html produces a listingblock
     assert '<div class="listingblock"' in output
@@ -146,12 +125,10 @@ def test_render_listing_with_highlighter_html5():
         return f'<div class="custom-highlight" data-lang="{lang}">{code}</div>'
 
     renderer = AsciiDoctypeRenderer(target_format="html5", highlighter=mock_highlighter)
-    node = {
-        "name": "listing",
-        "type": "block",
-        "attributes": {"id": "code-1", "language": "python"},
-        "inlines": [{"name": "text", "value": "x = 10"}],
-    }
+    node = Listing(
+        inlines=[Text("x = 10")],
+        attributes={"id": "code-1", "language": "python"},
+    )
     output = renderer.render(node)
     assert '<div class="listingblock" id="code-1">' in output
     assert '<div class="custom-highlight" data-lang="python">x = 10</div>' in output
@@ -163,12 +140,10 @@ def test_render_listing_highlighter_fallback_on_none_html5():
         return None
 
     renderer = AsciiDoctypeRenderer(target_format="html5", highlighter=none_highlighter)
-    node = {
-        "name": "listing",
-        "type": "block",
-        "attributes": {"language": "python"},
-        "inlines": [{"name": "text", "value": "x = 10"}],
-    }
+    node = Listing(
+        inlines=[Text("x = 10")],
+        attributes={"language": "python"},
+    )
     output = renderer.render(node)
     expected = '<pre class="highlight python"><code class="language-python">x = 10</code></pre>'
     assert expected in output
@@ -179,25 +154,21 @@ def test_render_listing_highlighter_fallback_on_exception_html5():
         raise RuntimeError("Highlighter crashed")
 
     renderer = AsciiDoctypeRenderer(target_format="html5", highlighter=broken_highlighter)
-    node = {
-        "name": "listing",
-        "type": "block",
-        "attributes": {"language": "python"},
-        "inlines": [{"name": "text", "value": "x = 10"}],
-    }
+    node = Listing(
+        inlines=[Text("x = 10")],
+        attributes={"language": "python"},
+    )
     output = renderer.render(node)
     expected = '<pre class="highlight python"><code class="language-python">x = 10</code></pre>'
     assert expected in output
 
 
-def test_render_listing_value_and_inlines_xhtml():
+def test_render_listing_inlines_xhtml():
     renderer = AsciiDoctypeRenderer(target_format="xhtml")
-    node_val = {
-        "name": "listing",
-        "type": "block",
-        "attributes": {"language": "rust"},
-        "value": "fn main() {}",
-    }
+    node_val = Listing(
+        inlines=[Text("fn main() {}")],
+        attributes={"language": "rust"},
+    )
     out_val = renderer.render(node_val)
     expected = '<pre class="highlight rust"><code class="language-rust">fn main() {}</code></pre>'
     assert expected in out_val
@@ -208,13 +179,11 @@ def test_render_listing_with_highlighter_xhtml():
         return f'<div class="custom-highlight" data-lang="{lang}">{code}</div>'
 
     renderer = AsciiDoctypeRenderer(target_format="xhtml", highlighter=mock_highlighter)
-    node = {
-        "name": "listing",
-        "type": "block",
-        "title": "Code Example",
-        "attributes": {"id": "code-2", "language": "python"},
-        "value": "y = 20",
-    }
+    node = Listing(
+        inlines=[Text("y = 20")],
+        attributes={"id": "code-2", "language": "python"},
+    )
+    node.title = "Code Example"
     output = renderer.render(node)
     assert '<div class="listingblock" id="code-2">' in output
     assert '<div class="title">Code Example</div>' in output

@@ -1,6 +1,15 @@
 from pathlib import Path
 
 import pytest
+from asciidoctrine.nodes import (
+    BlockNode,
+    Image,
+    InlineImage,
+    Paragraph,
+    Ref,
+    Span,
+    Text,
+)
 
 from asciidoctype import AsciiDoctypeRenderer, AsciiDoctypeRenderingError
 from asciidoctype.exceptions import (
@@ -53,14 +62,10 @@ def test_renderer_search_paths_string_conversion(tmp_path):
 
 
 def test_top_level_render_function():
-    """Test top-level render() convenience function renders ASG node properly."""
+    """Test top-level render() convenience function renders Node properly."""
     from asciidoctype import render
 
-    node = {
-        "name": "paragraph",
-        "type": "block",
-        "inlines": [{"name": "text", "value": "Convenience function rendering"}],
-    }
+    node = Paragraph([Text("Convenience function rendering")])
     output_html5 = render(node, target_format="html5")
     assert "<p>Convenience function rendering</p>" in output_html5
 
@@ -69,14 +74,9 @@ def test_top_level_render_function():
 
 
 def test_render_polymorphic_image_inline():
-    """Test polymorphic dispatch for image node with type='inline'."""
+    """Test polymorphic dispatch for InlineImage node."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "image",
-        "type": "inline",
-        "target": "icon.png",
-        "attributes": {"alt": "icon"},
-    }
+    node = InlineImage(target="icon.png", alt="icon")
     output = renderer.render(node)
     assert '<span class="image-inline">' in output
     assert '<img class="image-inline" src="icon.png" alt="icon">' in output
@@ -84,14 +84,9 @@ def test_render_polymorphic_image_inline():
 
 
 def test_render_polymorphic_image_block():
-    """Test standard dispatch for image node with type='block'."""
+    """Test standard dispatch for block Image node."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "image",
-        "type": "block",
-        "target": "diagram.png",
-        "attributes": {"alt": "Architecture Diagram"},
-    }
+    node = Image(target="diagram.png", alt="Architecture Diagram")
     output = renderer.render(node)
     assert '<div class="imageblock">' in output
     assert '<img src="diagram.png" alt="Architecture Diagram">' in output
@@ -100,13 +95,8 @@ def test_render_polymorphic_image_block():
 def test_render_polymorphic_ref_footnote():
     """Test polymorphic dispatch for ref node with variant='footnote'."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "ref",
-        "variant": "footnote",
-        "id": "fn-1",
-        "number": 1,
-        "value": "Footnote text.",
-    }
+    node = Ref(variant="footnote", target="fn-1", inlines=[Text("Footnote text.")])
+    node.index = 1
     output = renderer.render(node)
     assert '<sup class="footnote"' in output
     assert '<a href="#_footnotedef_1">1</a>' in output
@@ -115,19 +105,13 @@ def test_render_polymorphic_ref_footnote():
 def test_render_polymorphic_ref_link():
     """Test standard dispatch for ref node with variant='link'."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "ref",
-        "type": "inline",
-        "variant": "link",
-        "target": "https://example.com",
-        "inlines": [{"name": "text", "type": "string", "value": "Example"}],
-    }
+    node = Ref(variant="link", target="https://example.com", inlines=[Text("Example")])
     output = renderer.render(node)
     assert '<a href="https://example.com">Example</a>' in output
 
 
 def test_render_polymorphic_image_inline_fallback_to_image(tmp_path):
-    """Test that image node (type='inline') falls back to image.html if image_inline missing."""
+    """Test that InlineImage falls back to image.html if image_inline missing."""
     custom_tpl_dir = tmp_path / "templates"
     custom_tpl_dir.mkdir()
     # Provide fallback_container.html and image.html only, but NOT image_inline.html
@@ -141,12 +125,7 @@ def test_render_polymorphic_image_inline_fallback_to_image(tmp_path):
 
     renderer.loader = PageTemplateLoader([str(custom_tpl_dir)], default_extension=".html")
 
-    node = {
-        "name": "image",
-        "type": "inline",
-        "target": "icon.png",
-        "attributes": {"alt": "icon"},
-    }
+    node = InlineImage(target="icon.png", alt="icon")
     output = renderer.render(node)
     assert '<div class="custom-image-fallback">icon.png</div>' in output
 
@@ -164,11 +143,7 @@ def test_render_polymorphic_ref_footnote_fallback_to_ref(tmp_path):
 
     renderer.loader = PageTemplateLoader([str(custom_tpl_dir)], default_extension=".html")
 
-    node = {
-        "name": "ref",
-        "variant": "footnote",
-        "target": "#fn-1",
-    }
+    node = Ref(variant="footnote", target="#fn-1")
     output = renderer.render(node)
     assert '<a class="custom-ref-fallback" href="#fn-1">ref</a>' in output
 
@@ -176,21 +151,22 @@ def test_render_polymorphic_ref_footnote_fallback_to_ref(tmp_path):
 def test_render_fallback_container_for_unknown_node():
     """Test that unknown node names fall back to fallback_container.html."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "unknown_custom_element",
-        "inlines": [{"name": "text", "type": "string", "value": "Fallback content"}],
-    }
+    node = BlockNode()
+    node.name = "unknown_custom_element"
+    node.inlines = [Text("Fallback content")]  # type: ignore[attr-defined]
     output = renderer.render(node)
     assert "Fallback content" in output
 
 
 def test_render_invalid_node():
-    """Test that invalid nodes raise TypeError."""
+    """Test that invalid nodes (including dicts) raise TypeError."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
     with pytest.raises(TypeError):
-        renderer.render("not a dict")  # type: ignore[arg-type]
+        renderer.render("not a node")  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        renderer.render({})
+        renderer.render({})  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        renderer.render({"name": "paragraph"})  # type: ignore[arg-type]
 
 
 def test_render_error_wrapping():
@@ -202,8 +178,10 @@ def test_render_error_wrapping():
             raise RuntimeError("Template broke")
 
     renderer.loader = {"broken.html": BrokenTemplate()}  # type: ignore[assignment]
+    broken_node = BlockNode()
+    broken_node.name = "broken"
     with pytest.raises(AsciiDoctypeRenderingError) as exc_info:
-        renderer.render({"name": "broken"})
+        renderer.render(broken_node)
     assert "Critical rendering failure" in str(exc_info.value)
     assert "broken" in str(exc_info.value)
 
@@ -289,13 +267,10 @@ def test_top_level_render_static_url_prefix(tmp_path):
 
     custom_tpl_dir = tmp_path / "templates"
     custom_tpl_dir.mkdir()
-    tpl_content = "<p class=\"${ctx.get('static_url_prefix')}\">${node.value}</p>"
+    tpl_content = "<p class=\"${ctx.get('static_url_prefix')}\">${node.plain_text}</p>"
     (custom_tpl_dir / "paragraph.html").write_text(tpl_content)
 
-    node = {
-        "name": "paragraph",
-        "value": "Test content",
-    }
+    node = Paragraph([Text("Test content")])
     output = render(node, search_paths=[custom_tpl_dir], static_url_prefix="/assets/")
     assert '<p class="/assets/">Test content</p>' in output
 
@@ -304,11 +279,11 @@ def test_render_static_url_prefix_in_context(tmp_path):
     """Test static_url_prefix is accessible in template ctx during rendering."""
     custom_tpl_dir = tmp_path / "templates"
     custom_tpl_dir.mkdir()
-    tpl_content = "<span data-prefix=\"${ctx['static_url_prefix']}\">${node.value}</span>"
+    tpl_content = "<span data-prefix=\"${ctx['static_url_prefix']}\">${node.plain_text}</span>"
     (custom_tpl_dir / "span.html").write_text(tpl_content)
 
     renderer = AsciiDoctypeRenderer(search_paths=[custom_tpl_dir], static_url_prefix="/cdn/")
-    node = {"name": "span", "value": "Prefix test"}
+    node = Span(variant="default", inlines=[Text("Prefix test")])
     output = renderer.render(node)
     assert '<span data-prefix="/cdn/">Prefix test</span>' in output
 
@@ -317,13 +292,13 @@ def test_render_static_url_prefix_context_override(tmp_path):
     """Test explicit context['static_url_prefix'] overrides renderer default and instance prefix."""
     custom_tpl_dir = tmp_path / "templates"
     custom_tpl_dir.mkdir()
-    tpl_content = "<span data-prefix=\"${ctx['static_url_prefix']}\">${node.value}</span>"
+    tpl_content = "<span data-prefix=\"${ctx['static_url_prefix']}\">${node.plain_text}</span>"
     (custom_tpl_dir / "span.html").write_text(tpl_content)
 
     renderer = AsciiDoctypeRenderer(
         search_paths=[custom_tpl_dir], static_url_prefix="/default_prefix/"
     )
-    node = {"name": "span", "value": "Override test"}
+    node = Span(variant="default", inlines=[Text("Override test")])
     output = renderer.render(node, context={"static_url_prefix": "/custom_override/"})
     assert '<span data-prefix="/custom_override/">Override test</span>' in output
 
@@ -332,13 +307,13 @@ def test_plugin_search_paths_adds_to_search_paths(tmp_path):
     """Test plugin_search_paths adds directory to search_paths ahead of core templates."""
     plugin_dir = tmp_path / "plugin_tpl"
     plugin_dir.mkdir()
-    tpl_content = '<p class="plugin-paragraph">${node.get("value")}</p>'
+    tpl_content = '<p class="plugin-paragraph">${node.plain_text}</p>'
     (plugin_dir / "paragraph.html").write_text(tpl_content)
 
     renderer = AsciiDoctypeRenderer(target_format="html5", plugin_search_paths=[plugin_dir])
     assert renderer.search_paths[0] == plugin_dir.resolve()
 
-    node = {"name": "paragraph", "value": "Plugin content"}
+    node = Paragraph([Text("Plugin content")])
     output = renderer.render(node)
     assert '<p class="plugin-paragraph">Plugin content</p>' in output
 
@@ -352,11 +327,11 @@ def test_user_search_paths_override_plugin_search_paths(tmp_path):
     """Test explicit user/theme search_paths take precedence ahead of plugin_search_paths."""
     plugin_dir = tmp_path / "plugin_tpl"
     plugin_dir.mkdir()
-    (plugin_dir / "paragraph.html").write_text('<p class="plugin">${node.get("value")}</p>')
+    (plugin_dir / "paragraph.html").write_text('<p class="plugin">${node.plain_text}</p>')
 
     custom_dir = tmp_path / "custom_tpl"
     custom_dir.mkdir()
-    (custom_dir / "paragraph.html").write_text('<p class="custom">${node.get("value")}</p>')
+    (custom_dir / "paragraph.html").write_text('<p class="custom">${node.plain_text}</p>')
 
     renderer = AsciiDoctypeRenderer(
         search_paths=[custom_dir],
@@ -365,7 +340,7 @@ def test_user_search_paths_override_plugin_search_paths(tmp_path):
     assert renderer.search_paths[0] == custom_dir.resolve()
     assert renderer.search_paths[1] == plugin_dir.resolve()
 
-    node = {"name": "paragraph", "value": "Precedence test"}
+    node = Paragraph([Text("Precedence test")])
     output = renderer.render(node)
     assert '<p class="custom">Precedence test</p>' in output
 

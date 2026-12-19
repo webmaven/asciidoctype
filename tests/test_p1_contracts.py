@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from asciidoctrine import ExtensionBlock, Node
+from asciidoctrine.nodes import Callout, Document, Listing, Paragraph, Text
 
 import asciidoctype
 from asciidoctype import AsciiDoctypeRenderer
@@ -19,17 +21,15 @@ def test_highlight_code_preserves_callout_conum_badges():
         return f'<pre class="highlight"><code class="language-{lang}">{code}</code></pre>'
 
     renderer = AsciiDoctypeRenderer(highlighter=fake_highlighter)
-    node = {
-        "name": "listing",
-        "type": "block",
-        "attributes": {"language": "python"},
-        "inlines": [
-            {"name": "text", "type": "string", "value": "x = 1 "},
-            {"name": "callout", "type": "inline", "value": "1"},
-            {"name": "text", "type": "string", "value": "\ny = 2 "},
-            {"name": "callout", "type": "inline", "value": "2"},
+    node = Listing(
+        inlines=[
+            Text("x = 1 "),
+            Callout(1),
+            Text("\ny = 2 "),
+            Callout(2),
         ],
-    }
+        attributes={"language": "python"},
+    )
     html = renderer.highlight_code(node, {})
     assert seen_codes == ["x = 1 \ny = 2 "]
     assert html is not None
@@ -39,23 +39,19 @@ def test_highlight_code_preserves_callout_conum_badges():
 
 def test_get_listing_uid_deterministic_without_mutating_node(tmp_path: Path):
     renderer = AsciiDoctypeRenderer()
-    node = {"name": "listing", "type": "block", "value": "print(1)"}
+    node = Listing([Text("print(1)")])
     ctx: dict[str, Any] = {}
 
     uid1 = renderer.get_listing_uid(node, ctx)
     uid2 = renderer.get_listing_uid(node, ctx)
     assert uid1 == uid2 == "listing-1"
-    assert node == {"name": "listing", "type": "block", "value": "print(1)"}
+    assert node.id is None
 
-    titled_node = {"name": "listing", "type": "block", "title": "My Example!", "value": "print(2)"}
+    titled_node = Listing([Text("print(2)")])
+    titled_node.title = "My Example!"
     assert renderer.get_listing_uid(titled_node, ctx) == "my-example-2"
 
-    explicit_node = {
-        "name": "listing",
-        "type": "block",
-        "attributes": {"id": "custom-id"},
-        "value": "print(3)",
-    }
+    explicit_node = Listing([Text("print(3)")], attributes={"id": "custom-id"})
     assert renderer.get_listing_uid(explicit_node, ctx) == "custom-id"
 
     # Multi-listing document render must produce distinct IDs across sibling listings
@@ -66,13 +62,12 @@ def test_get_listing_uid_deterministic_without_mutating_node(tmp_path: Path):
         encoding="utf-8",
     )
     doc_renderer = AsciiDoctypeRenderer(search_paths=[tpl_dir])
-    doc = {
-        "name": "document",
-        "blocks": [
-            {"name": "listing", "type": "block", "value": "a"},
-            {"name": "listing", "type": "block", "value": "b"},
-        ],
-    }
+    doc = Document(
+        blocks=[
+            Listing([Text("a")]),
+            Listing([Text("b")]),
+        ]
+    )
     rendered = doc_renderer.render(doc)
     assert 'data-uid="listing-1"' in rendered
     assert 'data-uid="listing-2"' in rendered
@@ -141,16 +136,14 @@ def test_layered_search_paths_and_view_providers(tmp_path: Path):
     plugin_dir.mkdir()
     user_dir.mkdir()
     (plugin_dir / "paragraph.html").write_text(
-        "<p class='plugin' tal:content='node.get(\"value\", \"\")' />", encoding="utf-8"
+        "<p class='plugin' tal:content='node.plain_text' />", encoding="utf-8"
     )
     (user_dir / "paragraph.html").write_text(
-        "<p class='user' tal:content='node.get(\"value\", \"\")' />", encoding="utf-8"
+        "<p class='user' tal:content='node.plain_text' />", encoding="utf-8"
     )
 
-    def my_view_provider(
-        node: dict[str, Any], ctx: dict[str, Any] | None
-    ) -> list[dict[str, Any]] | None:
-        if node.get("name") == "paragraph":
+    def my_view_provider(node: Node, ctx: dict[str, Any] | None) -> list[dict[str, Any]] | None:
+        if node.name == "paragraph":
             return [{"id": "preview", "label": "Preview", "content": "<p>ok</p>"}]
         return None
 
@@ -159,7 +152,7 @@ def test_layered_search_paths_and_view_providers(tmp_path: Path):
         plugin_search_paths=[plugin_dir],
         view_providers=[my_view_provider],
     )
-    node = {"name": "paragraph", "type": "block", "value": "hi"}
+    node = Paragraph([Text("hi")])
     html = renderer.render(node)
     assert 'class="user"' in html or "class='user'" in html
     assert renderer.get_derived_views(node, {}) == [
@@ -183,15 +176,10 @@ def test_extension_block_kind_routing(tmp_path: Path):
     tpl_dir = tmp_path / "ext_tpl"
     tpl_dir.mkdir()
     (tpl_dir / "custom-widget.html").write_text(
-        "<div class=\"widget\" tal:content=\"node.get('attributes', {}).get('label', '')\" />",
+        "<div class=\"widget\" tal:content=\"python:node.attributes.get('label', '')\" />",
         encoding="utf-8",
     )
     renderer = AsciiDoctypeRenderer(search_paths=[tpl_dir])
-    node = {
-        "name": "extension",
-        "type": "block",
-        "kind": "custom-widget",
-        "attributes": {"label": "ok"},
-    }
+    node = ExtensionBlock(kind="custom-widget", attributes={"label": "ok"})
     html = renderer.render(node)
     assert '<div class="widget">ok</div>' in html

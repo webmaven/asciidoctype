@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "asciidoctype"
 version = "0.2.0a1"
-description = "A headless, pure-Python HTML5 and XHTML rendering library for AsciiDoctrine ASG dictionaries."
+description = "A headless, pure-Python HTML5 and XHTML rendering library for AsciiDoctrine AST/Node trees."
 
 readme = {file = "README.adoc", content-type = "text/plain"}
 license = {text = "Apache-2.0"}

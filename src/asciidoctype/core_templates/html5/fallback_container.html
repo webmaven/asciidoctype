@@ -1,4 +1,4 @@
-<div class="${'adoc-fallback node-' + str(node.get('name', 'unknown'))}">
-    <tal:block tal:repeat="block node.get('blocks') or node.get('inlines', [])"
+<div class="${'adoc-fallback node-' + str(node.name)}">
+    <tal:block tal:repeat="block python:(getattr(node, 'blocks', None) or getattr(node, 'inlines', ()))"
                tal:replace="structure renderer.render(block, ctx)" />
 </div>

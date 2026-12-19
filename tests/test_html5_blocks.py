@@ -1,26 +1,21 @@
 """Tests for HTML5 block elements rendering (paragraph, section)."""
 
+from asciidoctrine.nodes import Paragraph, Section, Span, Text
+
 from asciidoctype import AsciiDoctypeRenderer
 
 
 def test_render_paragraph_node():
     """Test paragraph block rendering with id and inlines."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "paragraph",
-        "type": "block",
-        "attributes": {"id": "p1", "role": "lead"},
-        "inlines": [
-            {"name": "text", "type": "string", "value": "This is a "},
-            {
-                "name": "span",
-                "type": "inline",
-                "variant": "strong",
-                "inlines": [{"name": "text", "type": "string", "value": "paragraph"}],
-            },
-            {"name": "text", "type": "string", "value": "."},
+    node = Paragraph(
+        inlines=[
+            Text("This is a "),
+            Span(variant="strong", inlines=[Text("paragraph")]),
+            Text("."),
         ],
-    }
+        attributes={"id": "p1", "role": "lead"},
+    )
     output = renderer.render(node)
     assert 'id="p1"' in output
     assert 'class="lead"' in output
@@ -32,21 +27,12 @@ def test_render_paragraph_node():
 def test_render_section_node():
     """Test section block rendering with level 1 (h2) and child blocks."""
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "section",
-        "type": "block",
-        "level": 1,
-        "attributes": {"id": "section-1"},
-        "title": [{"name": "text", "type": "string", "value": "First Section"}],
-        "blocks": [
-            {
-                "name": "paragraph",
-                "type": "block",
-                "attributes": {},
-                "inlines": [{"name": "text", "type": "string", "value": "Section content."}],
-            }
-        ],
-    }
+    node = Section(
+        level=1,
+        title="First Section",
+        blocks=[Paragraph([Text("Section content.")])],
+        attributes={"id": "section-1"},
+    )
     output = renderer.render(node)
     assert 'class="adoc-section level-1"' in output
     assert 'id="section-1"' in output

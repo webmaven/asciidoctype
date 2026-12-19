@@ -1,2 +1,2 @@
-<tal:block tal:define="num python:node.get('value') or node.get('number') or node.get('index') or ''"><i class="conum" tal:attributes="data-value num"><b><tal:block tal:content="num" /></b></i></tal:block>
+<tal:block tal:define="num python:node.value if node.value is not None else ''"><i class="conum" tal:attributes="data-value num"><b><tal:block tal:content="num" /></b></i></tal:block>
 

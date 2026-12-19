@@ -1,68 +1,47 @@
 """Tests for table node rendering in HTML5 and XHTML."""
 
-from asciidoctrine import partition_table_rows
+from asciidoctrine import ColumnSpec
+from asciidoctrine.nodes import Paragraph, Table, TableCell, TableRow, Text
 
 from asciidoctype import AsciiDoctypeRenderer
 
 
+def _make_cell(
+    text: str,
+    *,
+    halign: str | None = None,
+    valign: str | None = None,
+    role: str | None = None,
+    wrap_paragraph: bool = False,
+) -> TableCell:
+    attrs = {"role": role} if role else None
+    blocks = [Paragraph([Text(text)])] if wrap_paragraph else [Text(text)]
+    cell = TableCell(blocks=blocks, attributes=attrs)
+    cell.halign = halign
+    cell.valign = valign
+    return cell
+
+
 def test_render_table_html5():
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = {
-        "name": "table",
-        "type": "block",
-        "attributes": {"id": "table-1", "options": "header", "cols": "1,3"},
-        "title": [{"name": "text", "type": "string", "value": "Data Table"}],
-        "rows": [
-            {
-                "name": "row",
-                "type": "block",
-                "cells": [
-                    {
-                        "name": "cell",
-                        "type": "block",
-                        "halign": "left",
-                        "valign": "top",
-                        "inlines": [{"name": "text", "type": "string", "value": "Col 1"}],
-                    },
-                    {
-                        "name": "cell",
-                        "type": "block",
-                        "halign": "right",
-                        "inlines": [{"name": "text", "type": "string", "value": "Col 2"}],
-                    },
-                ],
-            },
-            {
-                "name": "row",
-                "type": "block",
-                "cells": [
-                    {
-                        "name": "cell",
-                        "type": "block",
-                        "blocks": [
-                            {
-                                "name": "paragraph",
-                                "type": "block",
-                                "inlines": [{"name": "text", "type": "string", "value": "Cell 1"}],
-                            }
-                        ],
-                    },
-                    {
-                        "name": "cell",
-                        "type": "block",
-                        "halign": "center",
-                        "blocks": [
-                            {
-                                "name": "paragraph",
-                                "type": "block",
-                                "inlines": [{"name": "text", "type": "string", "value": "Cell 2"}],
-                            }
-                        ],
-                    },
-                ],
-            },
+    node = Table(
+        attributes={"id": "table-1", "options": "header", "cols": "1,3"},
+        rows=[
+            TableRow(
+                cells=[
+                    _make_cell("Col 1", halign="left", valign="top", wrap_paragraph=True),
+                    _make_cell("Col 2", halign="right", wrap_paragraph=True),
+                ]
+            ),
+            TableRow(
+                cells=[
+                    _make_cell("Cell 1", wrap_paragraph=True),
+                    _make_cell("Cell 2", halign="center", wrap_paragraph=True),
+                ]
+            ),
         ],
-    }
+    )
+    node.title = "Data Table"
     output = renderer.render(node)
     assert 'class="tableblock"' in output
     assert 'id="table-1"' in output
@@ -80,30 +59,17 @@ def test_render_table_html5():
 
 def test_render_table_xhtml():
     renderer = AsciiDoctypeRenderer(target_format="xhtml")
-    node = {
-        "name": "table",
-        "type": "block",
-        "attributes": {"cols": "20%,80%"},
-        "rows": [
-            {
-                "name": "row",
-                "type": "block",
-                "cells": [
-                    {
-                        "name": "cell",
-                        "type": "block",
-                        "halign": "center",
-                        "inlines": [{"name": "text", "type": "string", "value": "Value 1"}],
-                    },
-                    {
-                        "name": "cell",
-                        "type": "block",
-                        "inlines": [{"name": "text", "type": "string", "value": "Value 2"}],
-                    },
-                ],
-            }
+    node = Table(
+        attributes={"cols": "20%,80%"},
+        rows=[
+            TableRow(
+                cells=[
+                    _make_cell("Value 1", halign="center"),
+                    _make_cell("Value 2"),
+                ]
+            )
         ],
-    }
+    )
     output = renderer.render(node)
     assert 'class="tableblock"' in output
     assert "<colgroup>" in output
@@ -116,35 +82,22 @@ def test_render_table_xhtml():
 def test_render_table_cell_roles_and_alignments():
     for fmt in ("html5", "xhtml"):
         renderer = AsciiDoctypeRenderer(target_format=fmt)
-        node = {
-            "name": "table",
-            "type": "block",
-            "attributes": {"cols": "1,1"},
-            "rows": [
-                {
-                    "name": "row",
-                    "type": "block",
-                    "cells": [
-                        {
-                            "name": "cell",
-                            "type": "block",
-                            "halign": "center",
-                            "valign": "middle",
-                            "attributes": {"role": "custom-cell"},
-                            "inlines": [
-                                {"name": "text", "type": "string", "value": "Special Cell"}
-                            ],
-                        },
-                        {
-                            "name": "cell",
-                            "type": "block",
-                            "attributes": {"role": "plain-cell"},
-                            "inlines": [{"name": "text", "type": "string", "value": "Normal Cell"}],
-                        },
-                    ],
-                }
+        node = Table(
+            attributes={"cols": "1,1"},
+            rows=[
+                TableRow(
+                    cells=[
+                        _make_cell(
+                            "Special Cell",
+                            halign="center",
+                            valign="middle",
+                            role="custom-cell",
+                        ),
+                        _make_cell("Normal Cell", role="plain-cell"),
+                    ]
+                )
             ],
-        }
+        )
         output = renderer.render(node)
         assert 'class="halign-center valign-middle custom-cell"' in output
         assert 'class="plain-cell"' in output
@@ -153,23 +106,7 @@ def test_render_table_cell_roles_and_alignments():
 def test_render_table_no_colgroup():
     for fmt in ("html5", "xhtml"):
         renderer = AsciiDoctypeRenderer(target_format=fmt)
-        node = {
-            "name": "table",
-            "type": "block",
-            "rows": [
-                {
-                    "name": "row",
-                    "type": "block",
-                    "cells": [
-                        {
-                            "name": "cell",
-                            "type": "block",
-                            "inlines": [{"name": "text", "type": "string", "value": "Simple Cell"}],
-                        }
-                    ],
-                }
-            ],
-        }
+        node = Table(rows=[TableRow(cells=[_make_cell("Simple Cell")])])
         output = renderer.render(node)
         assert "<colgroup>" not in output
         assert "<td>Simple Cell</td>" in output
@@ -178,105 +115,103 @@ def test_render_table_no_colgroup():
 def test_extract_col_widths():
     renderer = AsciiDoctypeRenderer()
 
-    # Non-dict node
-    assert renderer.extract_col_widths("invalid") == []
+    # Non-Table node
+    assert renderer.extract_col_widths("invalid") == []  # type: ignore[arg-type]
 
     # Structured columns with invalid percentage string and float widths
-    assert renderer.extract_col_widths({"columns": [{"width": "invalid%"}, {"width": 2.5}]}) == [
+    assert renderer.extract_col_widths(
+        Table(
+            columns=[
+                ColumnSpec(index=0, width="invalid%"),
+                ColumnSpec(index=1, width=2.5),  # type: ignore[arg-type]
+            ]
+        )
+    ) == [
         "28.5714%",
         "71.4286%",
     ]
-    assert renderer.extract_col_widths({"columns": [{"width": "bad"}]}) == []
-    assert renderer.extract_col_widths({"columns": "not-a-list"}) == []
-    assert renderer.extract_col_widths({"attributes": {"cols": ", , "}}) == []
-    assert renderer.extract_col_widths({"attributes": {"cols": "0,0"}}) == []
+    assert renderer.extract_col_widths(Table(columns=[ColumnSpec(index=0, width="bad")])) == []
+    assert renderer.extract_col_widths(Table(attributes={"cols": ", , "})) == []
+    assert renderer.extract_col_widths(Table(attributes={"cols": "0,0"})) == []
 
     # Proportions: 1 + 3 + 1 = 5
-    assert renderer.extract_col_widths({"attributes": {"cols": "1,3,1"}}) == ["20%", "60%", "20%"]
+    assert renderer.extract_col_widths(Table(attributes={"cols": "1,3,1"})) == ["20%", "60%", "20%"]
 
     # Explicit percentages
-    assert renderer.extract_col_widths({"attributes": {"cols": "20%,80%"}}) == ["20%", "80%"]
+    assert renderer.extract_col_widths(Table(attributes={"cols": "20%,80%"})) == ["20%", "80%"]
 
     # Equal columns / repeat multiplier
-    assert renderer.extract_col_widths({"attributes": {"cols": "3*"}}) == [
+    assert renderer.extract_col_widths(Table(attributes={"cols": "3*"})) == [
         "33.3333%",
         "33.3333%",
         "33.3333%",
     ]
 
     # Multiplier with width
-    assert renderer.extract_col_widths({"attributes": {"cols": "2*1,2"}}) == ["25%", "25%", "50%"]
+    assert renderer.extract_col_widths(Table(attributes={"cols": "2*1,2"})) == [
+        "25%",
+        "25%",
+        "50%",
+    ]
 
     # Alignment and style specifiers
-    assert renderer.extract_col_widths({"attributes": {"cols": ">1s,^3e,<1"}}) == [
+    assert renderer.extract_col_widths(Table(attributes={"cols": ">1s,^3e,<1"})) == [
         "20%",
         "60%",
         "20%",
     ]
 
-    # Structured columns list (specification-compliant ASG)
-    assert renderer.extract_col_widths({"columns": [{"width": "20%"}, {"width": "80%"}]}) == [
+    # Structured ColumnSpec list
+    assert renderer.extract_col_widths(
+        Table(columns=[ColumnSpec(index=0, width="20%"), ColumnSpec(index=1, width="80%")])
+    ) == [
         "20%",
         "80%",
     ]
-    assert renderer.extract_col_widths({"columns": [{"width": 1}, {"width": 3}, {"width": 1}]}) == [
+    assert renderer.extract_col_widths(
+        Table(
+            columns=[
+                ColumnSpec(index=0, width=1),  # type: ignore[arg-type]
+                ColumnSpec(index=1, width=3),  # type: ignore[arg-type]
+                ColumnSpec(index=2, width=1),  # type: ignore[arg-type]
+            ]
+        )
+    ) == [
         "20%",
         "60%",
         "20%",
     ]
 
     # Empty or missing attributes
-    assert renderer.extract_col_widths({}) == []
-    assert renderer.extract_col_widths({"attributes": {}}) == []
-    assert renderer.extract_col_widths({"attributes": {"cols": ""}}) == []
+    assert renderer.extract_col_widths(Table()) == []
+    assert renderer.extract_col_widths(Table(attributes={})) == []
+    assert renderer.extract_col_widths(Table(attributes={"cols": ""})) == []
 
 
-def test_partition_table_rows_helper():
-    """Verify partition_table_rows partitions rows into header and body rows."""
-    row1 = {"name": "row", "cells": ["A", "B"]}
-    row2 = {"name": "row", "cells": ["1", "2"]}
-    row3 = {"name": "row", "cells": ["3", "4"]}
+def test_table_partition_rows_method():
+    """Verify Table.partition_rows() partitions rows into header and body rows."""
+    row1 = TableRow(cells=[_make_cell("A"), _make_cell("B")])
+    row2 = TableRow(cells=[_make_cell("1"), _make_cell("2")])
+    row3 = TableRow(cells=[_make_cell("3"), _make_cell("4")])
 
     # Table with header option as string
-    tbl_opt_str = {
-        "name": "table",
-        "attributes": {"options": "header"},
-        "rows": [row1, row2, row3],
-    }
-    head, body = partition_table_rows(tbl_opt_str)
+    tbl_opt_str = Table(attributes={"options": "header"}, rows=[row1, row2, row3])
+    head, body = tbl_opt_str.partition_rows()
     assert head == [row1]
     assert body == [row2, row3]
 
     # Table with header option as list
-    tbl_opt_list = {
-        "name": "table",
-        "attributes": {"options": ["header", "autowidth"]},
-        "rows": [row1, row2],
-    }
-    head, body = partition_table_rows(tbl_opt_list)
+    tbl_opt_list = Table(attributes={"options": ["header", "autowidth"]}, rows=[row1, row2])
+    head, body = tbl_opt_list.partition_rows()
     assert head == [row1]
     assert body == [row2]
 
     # Table without header option
-    tbl_no_header = {
-        "name": "table",
-        "attributes": {},
-        "rows": [row1, row2],
-    }
-    head, body = partition_table_rows(tbl_no_header)
+    tbl_no_header = Table(attributes={}, rows=[row1, row2])
+    head, body = tbl_no_header.partition_rows()
     assert head == []
     assert body == [row1, row2]
 
-    # Table with pre-partitioned header_rows and body_rows
-    tbl_pre = {
-        "name": "table",
-        "header_rows": [row1],
-        "body_rows": [row2, row3],
-    }
-    head, body = partition_table_rows(tbl_pre)
-    assert head == [row1]
-    assert body == [row2, row3]
-
     # Empty table
-    tbl_empty = {"name": "table"}
-    assert partition_table_rows(tbl_empty) == ([], [])
+    tbl_empty = Table()
+    assert tbl_empty.partition_rows() == ([], [])

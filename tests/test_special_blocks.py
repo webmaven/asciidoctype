@@ -1,6 +1,7 @@
 """TCK Integration tests for special blocks in HTML5 and XHTML."""
 
-from asciidoctrine import WorkspaceCatalog, parse_to_asg
+from asciidoctrine import WorkspaceCatalog, parse
+from asciidoctrine.nodes import Stem, Text
 
 from asciidoctype import AsciiDoctypeRenderer
 
@@ -35,10 +36,10 @@ Literal content block
 = Floating Heading
 """
     catalog = WorkspaceCatalog()
-    asg = parse_to_asg(text, catalog=catalog, current_file_id="test.adoc")
+    doc = parse(text, catalog=catalog, current_file_id="test.adoc")
 
     renderer = AsciiDoctypeRenderer(target_format="html5")
-    output = renderer.render(asg)
+    output = renderer.render(doc)
 
     assert '<div class="openblock">' in output
     assert '<div class="custom-raw">Raw HTML</div>' in output
@@ -52,12 +53,7 @@ def test_render_special_blocks_xhtml():
     renderer = AsciiDoctypeRenderer(target_format="xhtml")
 
     # Stem node with asciimath variant test
-    node_stem_asciimath = {
-        "name": "stem",
-        "type": "block",
-        "variant": "asciimath",
-        "value": "sqrt(x)",
-    }
+    node_stem_asciimath = Stem(variant="asciimath", inlines=[Text("sqrt(x)")])
     output = renderer.render(node_stem_asciimath)
     assert '<div class="stemblock">' in output
     assert '<math xmlns="http://www.w3.org/1998/Math/MathML"' in output

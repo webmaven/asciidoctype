@@ -1,1 +1,1 @@
-<tal:block tal:define="raw_val python:node.get('value') or node.get('keys'); keys python:raw_val if isinstance(raw_val, list) else ([raw_val] if raw_val else [])"><kbd tal:repeat="key keys" tal:content="key"></kbd></tal:block>
+<tal:block tal:define="keys python:node.value if isinstance(node.value, list) else ([node.value] if node.value else [])"><kbd tal:repeat="key keys" tal:content="key"></kbd></tal:block>

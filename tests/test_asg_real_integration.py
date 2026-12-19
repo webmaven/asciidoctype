@@ -1,14 +1,14 @@
-"""Integration tests parsing AsciiDoc with AsciiDoctrine and rendering ASG with AsciiDoctype."""
+"""Integration tests parsing AsciiDoc with AsciiDoctrine and rendering Nodes with AsciiDoctype."""
 
-from asciidoctrine import WorkspaceCatalog, parse_to_asg
+from asciidoctrine import Document, WorkspaceCatalog, parse
 
 from asciidoctype import AsciiDoctypeRenderer
 
 
-def resolve_adoc(doc: str) -> dict:
-    """Helper to parse AsciiDoc directly into a resolved ASG dictionary."""
+def resolve_adoc(doc: str) -> Document:
+    """Helper to parse AsciiDoc directly into a resolved Document AST."""
     catalog = WorkspaceCatalog()
-    return parse_to_asg(doc, catalog=catalog, current_file_id="test.adoc")
+    return parse(doc, catalog=catalog, current_file_id="test.adoc")
 
 
 def test_real_table_rendering_html5():
@@ -296,7 +296,7 @@ Do not disable verification.
 
 
 def test_real_document_title_extraction_html5_and_xhtml():
-    """Test real AsciiDoc document title extraction via get_document_title in HTML5 and XHTML."""
+    """Test real AsciiDoc document title extraction via Document.document_title."""
     doc = """= The AsciiDoc Standard
 Author Name
 
@@ -314,7 +314,7 @@ Document body paragraph.
 
 
 def test_real_table_partitioning_html5_and_xhtml():
-    """Test real AsciiDoc table partition_table_rows with header option in HTML5 and XHTML."""
+    """Test real AsciiDoc table Table.partition_rows() with header option in HTML5 and XHTML."""
     doc = """
 [options="header"]
 |===

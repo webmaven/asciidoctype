@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from asciidoctrine import WorkspaceCatalog, parse_to_asg
+from asciidoctrine import WorkspaceCatalog, parse, serialize_to_asg
 
 from asciidoctype import AsciiDoctypeRenderer
 
@@ -348,14 +348,6 @@ SHOWCASE_SAMPLES: list[dict[str, Any]] = [
 ]
 
 
-def _enrich_asg(
-    s: dict[str, Any],
-    asg: dict[str, Any],
-) -> None:
-    """Apply gallery-specific ASG enrichments in-place."""
-    pass
-
-
 def generate_gallery_html(target_format: str = "html5") -> str:
     """Compile all showcase samples into a unified, zero-JS gallery.
 
@@ -390,21 +382,18 @@ def generate_gallery_html(target_format: str = "html5") -> str:
     for s in SHOWCASE_SAMPLES:
         sample_id = s["id"]
 
-        # Parse through AsciiDoctrine (fresh ASG per format)
-        asg = parse_to_asg(
+        # Parse through AsciiDoctrine (fresh Node tree per format)
+        doc = parse(
             s["asciidoc"],
             catalog=catalog,
             current_file_id=f"{sample_id}.adoc",
         )
 
-        # Apply gallery-specific ASG enrichments
-        _enrich_asg(s, asg)
-
         # Render output
-        rendered_output = renderer.render(asg)
+        rendered_output = renderer.render(doc)
 
         # Format ASG JSON
-        asg_json = json.dumps(asg, indent=2)
+        asg_json = json.dumps(serialize_to_asg(doc), indent=2)
 
         # Build pure CSS tab interface
         tab_name = f"tab-{sample_id}"

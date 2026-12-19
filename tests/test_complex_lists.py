@@ -1,6 +1,6 @@
 """Integration tests for description list and callout list rendering in HTML5 and XHTML."""
 
-from asciidoctrine import parse_to_asg
+from asciidoctrine import parse
 
 from asciidoctype import AsciiDoctypeRenderer
 
@@ -10,7 +10,7 @@ def test_description_and_callout_list_html5():
 
 <1> Callout item text
 """
-    asg = parse_to_asg(doc_text)
+    asg = parse(doc_text)
 
     renderer = AsciiDoctypeRenderer(target_format="html5")
     output = renderer.render(asg)
@@ -34,7 +34,7 @@ def test_description_and_callout_list_xhtml():
 
 <1> Callout item text
 """
-    asg = parse_to_asg(doc_text)
+    asg = parse(doc_text)
 
     renderer = AsciiDoctypeRenderer(target_format="xhtml")
     output = renderer.render(asg)

@@ -11,6 +11,7 @@ into HTML5 or XHTML representations via Chameleon ZPT templates.
 * Polymorphic node dispatching for inline images and footnote references.
 """
 
+import copy
 import html
 import re
 import threading
@@ -19,10 +20,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from asciidoctrine import (
-    extract_plain_text,
-    get_document_title,
+    InlineImage,
+    Node,
     parse_cols,
-    partition_table_rows,
+)
+from asciidoctrine.nodes import (
+    Callout,
+    Table,
+    Text,
 )
 from chameleon import PageTemplate, PageTemplateLoader
 
@@ -34,7 +39,7 @@ DANGEROUS_URI_SCHEMES = ("javascript:", "vbscript:", "data:text/html")
 TargetFormat = Literal["html5", "xhtml"]
 
 HighlighterCallable = Callable[[str, str], str | None]
-ViewProvider = Callable[[dict[str, Any], dict[str, Any] | None], Sequence[dict[str, Any]] | None]
+ViewProvider = Callable[[Node, dict[str, Any] | None], Sequence[dict[str, Any]] | None]
 
 __all__ = [
     "AsciiDoctypeRenderer",
@@ -175,12 +180,11 @@ class AsciiDoctypeRenderer:
             tuple[str, str | None, str | None, str | None], PageTemplate
         ] = {}
 
-    def get_listing_uid(self, node: dict[str, Any], ctx: dict[str, Any] | None = None) -> str:
+    def get_listing_uid(self, node: Node, ctx: dict[str, Any] | None = None) -> str:
         """Return a deterministic per-render listing ID cached in *ctx* without mutating *node*."""
-        attrs = node.get("attributes")
-        explicit_id = (attrs.get("id") if isinstance(attrs, dict) else None) or node.get("id")
+        explicit_id = node.id
         if explicit_id:
-            return str(explicit_id)
+            return explicit_id
 
         state: dict[str, Any] = (
             ctx.setdefault("_listing_uid_state", {"map": {}, "seq": 0})
@@ -192,15 +196,14 @@ class AsciiDoctypeRenderer:
         if key not in uid_map:
             state["seq"] += 1
             seq = state["seq"]
-            raw_title = node.get("title")
-            title_text = extract_plain_text(raw_title).strip() if raw_title else ""
+            title_text = (node.title_text or "").strip()
             slug = re.sub(r"[^a-z0-9]+", "-", title_text.lower()).strip("-")
             prefix = slug or "listing"
             uid_map[key] = f"{prefix}-{seq}"
         return uid_map[key]
 
     def get_derived_views(
-        self, node: dict[str, Any], ctx: dict[str, Any] | None = None
+        self, node: Node, ctx: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
         """Collect derived view metadata for *node* from configured ``view_providers``."""
         derived: list[dict[str, Any]] = []
@@ -237,100 +240,97 @@ class AsciiDoctypeRenderer:
         return html.escape(formula)
 
     @trusted_markup
-    def render_passthrough(self, node: dict[str, Any], ctx: dict[str, Any] | None = None) -> str:
+    def render_passthrough(self, node: Node, ctx: dict[str, Any] | None = None) -> str:
         """Emit raw passthrough content, rendering non-text inline nodes recursively."""
-        inlines = node.get("inlines")
+        inlines = getattr(node, "inlines", None)
         if inlines:
             parts: list[str] = []
             for inline in inlines:
-                if isinstance(inline, dict) and inline.get("name") == "text":
-                    parts.append(str(inline.get("value") or ""))
+                if isinstance(inline, Text):
+                    parts.append(inline.value)
                 else:
                     parts.append(self.render(inline, ctx))
             return "".join(parts)
-        return str(node.get("value", ""))
+        return str(getattr(node, "value", ""))
 
-    def extract_col_widths(self, node: dict[str, Any]) -> list[str]:
+    def extract_col_widths(self, node: Table) -> list[str]:
         """Extract and calculate proportional column widths from table columns or cols attribute.
 
         [parameters]
-        `node` (dict[str, Any]):: ASG node representing a table block.
+        `node` (Table):: `Table` node representing a table block.
 
         [returns]
         `list[str]`:: A list of percentage strings (e.g. `["20%", "60%", "20%"]`),
                       or empty list if no valid column specifications are found.
         """
-        if not isinstance(node, dict):
+        if not isinstance(node, Table):
             return []
 
-        # 1. Check for structured columns collection (spec-compliant ASG)
-        columns = node.get("columns")
+        # 1. Check for structured columns collection (typed ColumnSpec instances)
+        columns = node.columns
         if isinstance(columns, list) and columns:
             raw_widths: list[float] = []
             has_raw = False
             for col in columns:
-                if isinstance(col, dict):
-                    w = col.get("width")
-                    if isinstance(w, str) and w.endswith("%"):
-                        try:
-                            raw_widths.append(float(w[:-1].strip()))
-                            has_raw = True
-                            continue
-                        except ValueError:
-                            pass
-                    elif isinstance(w, (int, float)):
-                        raw_widths.append(float(w))
+                w: Any = col.width
+                if isinstance(w, str) and w.endswith("%"):
+                    try:
+                        raw_widths.append(float(w[:-1].strip()))
                         has_raw = True
                         continue
+                    except ValueError:
+                        pass
+                elif isinstance(w, (int, float)):
+                    raw_widths.append(float(w))
+                    has_raw = True
+                    continue
                 raw_widths.append(1.0)
             if has_raw and sum(raw_widths) > 0:
                 total = sum(raw_widths)
                 return [f"{round((w / total) * 100, 4):g}%" for w in raw_widths]
 
         # 2. Fallback: Parse attributes.cols string
-        attributes = node.get("attributes")
-        cols_str = ""
-        if isinstance(attributes, dict):
-            cols_str = str(attributes.get("cols") or "").strip()
-        if not cols_str:
-            cols_str = str(node.get("cols") or "").strip()
+        cols_str = str(node.attributes.get("cols") or "").strip()
         if not cols_str:
             return []
 
         parsed = parse_cols(cols_str)
-        return [str(col["width"]) for col in parsed if "width" in col]
+        return [col.width for col in parsed if col.width]
 
     @trusted_markup
-    def highlight_code(self, node: dict[str, Any], ctx: dict[str, Any] | None = None) -> str | None:
-        """Highlight code content within an ASG node, preserving callout ``conum`` badges."""
+    def highlight_code(self, node: Node, ctx: dict[str, Any] | None = None) -> str | None:
+        """Highlight code content within a `Node`, preserving callout ``conum`` badges."""
         if self.highlighter is None:
             return None
 
-        inlines = node.get("inlines")
+        inlines = getattr(node, "inlines", None)
         callouts_by_line: dict[int, list[str]] = {}
-        if isinstance(inlines, list) and any(
-            isinstance(i, dict) and i.get("name") == "callout" for i in inlines
-        ):
+        if isinstance(inlines, list) and any(isinstance(i, Callout) for i in inlines):
             parts: list[str] = []
             for inline in inlines:
-                if isinstance(inline, dict) and inline.get("name") == "callout":
-                    num = str(
-                        inline.get("value") or inline.get("number") or inline.get("index") or ""
-                    )
+                if isinstance(inline, Callout):
+                    num = str(inline.value)
                     line_idx = "".join(parts).count("\n")
                     callouts_by_line.setdefault(line_idx, []).append(num)
                 else:
-                    parts.append(extract_plain_text(inline))
-            code = "".join(parts)
+                    parts.append(inline.plain_text)
+            stripped = getattr(node, "stripped_code", None)
+            code = stripped if isinstance(stripped, str) else "".join(parts)
         else:
-            code = extract_plain_text(node)
+            stripped = getattr(node, "stripped_code", None)
+            code = stripped if isinstance(stripped, str) else node.plain_text
+            raw_callouts = getattr(node, "callouts", None)
+            if isinstance(raw_callouts, dict) and raw_callouts:
+                callouts_by_line = {
+                    line_num - 1: [str(n) for n in nums] for line_num, nums in raw_callouts.items()
+                }
 
-        attributes = node.get("attributes")
-        lang = ""
-        if isinstance(attributes, dict):
-            lang = attributes.get("language") or attributes.get("lang") or ""
-        if not lang:
-            lang = node.get("language") or ""
+        lang = (
+            getattr(node, "language", None)
+            or node.attributes.get("language")
+            or node.attributes.get("lang")
+            or ""
+        )
         try:
             highlighted = self.highlighter(code, str(lang))
         except Exception:
@@ -341,14 +341,14 @@ class AsciiDoctypeRenderer:
         return highlighted
 
     @trusted_markup
-    def render(self, node: dict[str, Any], context: dict[str, Any] | None = None) -> str:
-        """Central dispatch router for resolving and rendering ASG nodes recursively.
+    def render(self, node: Node, context: dict[str, Any] | None = None) -> str:
+        """Central dispatch router for resolving and rendering AST nodes recursively.
 
         Evaluates polymorphic node characteristics to determine appropriate template
         candidates and executes the matching Chameleon template.
 
         [parameters]
-        `node` (dict[str, Any]):: The ASG node dictionary containing at least a `"name"` key.
+        `node` (Node):: The `asciidoctrine.Node` instance to render.
         `context` (dict[str, Any], optional):: Contextual variables passed down the rendering
                                                pipeline. Defaults to `None`.
 
@@ -356,18 +356,18 @@ class AsciiDoctypeRenderer:
         `str`:: Rendered HTML5 or XHTML string output.
 
         [raises]
-        `TypeError`:: If `node` is not a `dict` or does not contain a `"name"` attribute.
+        `TypeError`:: If `node` is not an `asciidoctrine.Node` instance.
         `AsciiDoctypeRenderingError`:: If template lookup or template execution fails.
         `AsciiDoctypeSecurityError`:: If dangerous URI schemes are used under `strict=True`.
         """
-        if not isinstance(node, dict) or "name" not in node:
-            raise TypeError("Invalid node structure passed to rendering processor.")
+        if not isinstance(node, Node):
+            raise TypeError(
+                "Invalid node passed to rendering processor: "
+                f"expected Node, got {type(node).__name__}."
+            )
 
         ctx = dict(context) if context else {}
         ctx.setdefault("static_url_prefix", self.static_url_prefix)
-        ctx.setdefault("extract_plain_text", extract_plain_text)
-        ctx.setdefault("get_document_title", get_document_title)
-        ctx.setdefault("partition_table_rows", partition_table_rows)
         ctx.setdefault("_listing_uid_state", {"map": {}, "seq": 0})
 
         # Recursion depth and cycle protection
@@ -385,7 +385,7 @@ class AsciiDoctypeRenderer:
 
         # Security check: URI scheme validation for ref and media nodes
         effective_node = node
-        target_uri = node.get("target") or node.get("src")
+        target_uri = getattr(node, "target", None) or getattr(node, "src", None)
         if isinstance(target_uri, str):
             clean_uri = target_uri.strip().lower()
             if any(clean_uri.startswith(scheme) for scheme in DANGEROUS_URI_SCHEMES):
@@ -393,17 +393,17 @@ class AsciiDoctypeRenderer:
                     raise AsciiDoctypeSecurityError(
                         f"Strict security violation: dangerous URI scheme detected: '{target_uri}'"
                     )
-                # Sanitize to empty string
-                effective_node = dict(node)
-                if "target" in effective_node:
-                    effective_node["target"] = ""
-                if "src" in effective_node:
-                    effective_node["src"] = ""
+                # Sanitize to empty string without mutating caller's Node
+                effective_node = copy.copy(node)
+                if hasattr(effective_node, "target"):
+                    effective_node.target = ""
+                if hasattr(effective_node, "src"):
+                    effective_node.src = ""
 
-        node_name = effective_node["name"]
-        node_type = effective_node.get("type")
-        node_variant = effective_node.get("variant")
-        node_kind = effective_node.get("kind")
+        node_name = effective_node.name
+        node_type = effective_node.type
+        node_variant = getattr(effective_node, "variant", None)
+        node_kind = getattr(effective_node, "kind", None)
         cache_key = (
             str(node_name),
             str(node_type) if node_type is not None else None,
@@ -415,7 +415,7 @@ class AsciiDoctypeRenderer:
             template = self._template_cache.get(cache_key)
             if template is None:
                 candidates: list[str]
-                if node_name == "image" and node_type == "inline":
+                if isinstance(effective_node, InlineImage):
                     candidates = ["image_inline.html", "image.html"]
                 elif node_name == "ref" and node_variant == "footnote":
                     candidates = ["footnote.html", "ref.html"]
@@ -453,7 +453,7 @@ class AsciiDoctypeRenderer:
         except (AsciiDoctypeRenderingError, AsciiDoctypeSecurityError):
             raise
         except Exception as err:
-            node_id = effective_node.get("name", "unknown")
+            node_id = getattr(effective_node, "name", "unknown")
             raise AsciiDoctypeRenderingError(
                 f"Critical rendering failure processing structural node entity: '{node_id}' "
                 f"Target Specification Pipeline: [{self.target_format}]. Base Error: {err!s}"
@@ -461,7 +461,7 @@ class AsciiDoctypeRenderer:
 
 
 def render(
-    node: dict[str, Any],
+    node: Node,
     target_format: TargetFormat | str = "html5",
     search_paths: Sequence[str | Path] | None = None,
     strict: bool = False,
@@ -473,7 +473,7 @@ def render(
     plugin_search_paths: Sequence[str | Path] | None = None,
     view_providers: Sequence[ViewProvider] | None = None,
 ) -> str:
-    """Convenience function to render an ASG node into HTML5 or XHTML."""
+    """Convenience function to render an AST `Node` into HTML5 or XHTML."""
     renderer = AsciiDoctypeRenderer(
         target_format=target_format,
         search_paths=search_paths,
