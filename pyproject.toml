@@ -126,3 +126,9 @@ packages = ["asciidoctype"]
 output_dir = "api"
 max_resolve_depth = 0
 
+[tool.golem.api.intersphinx]
+python = ["https://docs.python.org/3/objects.inv", ""]
+pygments = ["https://pygments.org/objects.inv", ""]
+asciidoctrine = ["https://webmaven.github.io/asciidoctrine/", "../asciidoctrine/dist/objects.inv"]
+asciimath2mathml = ["https://webmaven.github.io/asciimath2mathml/", "../asciimath2mathml/dist/objects.inv"]
+
