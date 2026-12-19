@@ -1,6 +1,6 @@
 <tal:block tal:define="role python:node.role or '';
                        listing_class python:('listingblock' + (' ' + role if role else '')).strip();
                        lang python:getattr(node, 'language', None) or node.attributes.get('language');
-                       highlighted python:renderer.highlight_code(node, ctx)">
+                       highlighted python:renderer.highlight_code(node)">
 <div tal:attributes="class listing_class; id node.id"><div tal:condition="node.title" class="title"><tal:block tal:repeat="inline node.title.inlines" tal:replace="structure renderer.render(inline, ctx)" /></div><div class="content"><tal:block tal:condition="highlighted" tal:replace="structure highlighted" /><tal:block tal:condition="not:highlighted"><pre class="highlight" tal:attributes="class python:'highlight' + (' ' + lang if lang else '')"><code tal:attributes="class python:'language-' + lang if lang else None"><tal:block tal:repeat="inline node.inlines" tal:replace="structure renderer.render(inline, ctx)" /></code></pre></tal:block></div></div>
 </tal:block>

@@ -31,7 +31,7 @@ def test_highlight_code_preserves_callout_conum_badges():
         ],
         attributes={"language": "python"},
     )
-    html = renderer.highlight_code(node, {})
+    html = renderer.highlight_code(node)
     assert seen_codes == ["x = 1 \ny = 2 "]
     assert html is not None
     assert '<i class="conum" data-value="1"><b>1</b></i>' in html
@@ -111,7 +111,7 @@ def test_trusted_markup_decorator_and_clean_core_templates():
     # tal:define binding to @trusted_markup method works with structure python:var
     assert (
         lint_template_source(
-            '<div tal:define="highlighted python:renderer.highlight_code(node, ctx)" '
+            '<div tal:define="highlighted python:renderer.highlight_code(node)" '
             'tal:replace="structure python:highlighted" />'
         )
         == []

@@ -2,9 +2,10 @@ import os
 from pathlib import Path
 
 import pytest
-from asciidoctrine import AsciiDocError, SourceSpan
+from asciidoctrine import AsciiDocError, MemoryLoader, SourceSpan, WorkspaceCatalog
 from asciidoctrine.nodes import (
     BlockNode,
+    Icon,
     Image,
     InlineImage,
     Paragraph,
@@ -22,6 +23,7 @@ from asciidoctype import (
     ViewSpec,
     clear_caches,
     render,
+    render_file,
     render_source,
 )
 from asciidoctype.exceptions import (
@@ -33,16 +35,20 @@ def test_asciidoctype_error_hierarchy_and_exports():
     """Test AsciiDoctypeError hierarchy and top-level __all__ exports."""
     assert issubclass(AsciiDoctypeError, AsciiDocError)
     assert issubclass(AsciiDoctypeRenderingError, AsciiDoctypeError)
-    assert issubclass(AsciiDoctypeSecurityError, AsciiDoctypeRenderingError)
+    assert issubclass(AsciiDoctypeSecurityError, AsciiDoctypeError)
+    assert not issubclass(AsciiDoctypeSecurityError, AsciiDoctypeRenderingError)
     assert AsciiDoctypeRenderingError is AsciiDoctypeRenderingErrorFromExceptions
 
     for name in (
         "__version__",
         "AsciiDoctypeError",
         "ViewSpec",
+        "lint_template_directory",
+        "lint_template_file",
         "lint_template_source",
         "audit_template_directory",
         "clear_caches",
+        "render_file",
         "render_source",
     ):
         assert name in asciidoctype.__all__
@@ -334,58 +340,25 @@ def test_clear_loader_cache():
     assert len(_LOADER_CACHE) == 0
 
 
-def test_renderer_static_url_prefix_default():
-    """Test AsciiDoctypeRenderer defaults static_url_prefix to '/'."""
-    renderer = AsciiDoctypeRenderer()
-    assert renderer.static_url_prefix == "/"
-
-
-def test_renderer_static_url_prefix_custom():
-    """Test AsciiDoctypeRenderer accepts custom static_url_prefix."""
-    renderer = AsciiDoctypeRenderer(static_url_prefix="/static/")
-    assert renderer.static_url_prefix == "/static/"
-
-
-def test_top_level_render_static_url_prefix(tmp_path):
-    """Test top-level render() accepts static_url_prefix and injects into template ctx."""
-    from asciidoctype import render
-
-    custom_tpl_dir = tmp_path / "templates"
-    custom_tpl_dir.mkdir()
-    tpl_content = "<p class=\"${ctx.get('static_url_prefix')}\">${node.plain_text}</p>"
-    (custom_tpl_dir / "paragraph.html").write_text(tpl_content)
-
+def test_static_url_prefix_removed_from_core_signatures(tmp_path):
+    """Test static_url_prefix is removed from core signatures while context still passes through."""
     node = Paragraph([Text("Test content")])
-    output = render(node, search_paths=[custom_tpl_dir], static_url_prefix="/assets/")
-    assert '<p class="/assets/">Test content</p>' in output
+    with pytest.raises(TypeError):
+        AsciiDoctypeRenderer(static_url_prefix="/static/")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        render(node, static_url_prefix="/static/")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        render_source("Hello\n", static_url_prefix="/static/")  # type: ignore[call-arg]
 
-
-def test_render_static_url_prefix_in_context(tmp_path):
-    """Test static_url_prefix is accessible in template ctx during rendering."""
     custom_tpl_dir = tmp_path / "templates"
     custom_tpl_dir.mkdir()
-    tpl_content = "<span data-prefix=\"${ctx['static_url_prefix']}\">${node.plain_text}</span>"
+    tpl_content = "<span data-prefix=\"${ctx.get('static_url_prefix')}\">${node.plain_text}</span>"
     (custom_tpl_dir / "span.html").write_text(tpl_content)
 
-    renderer = AsciiDoctypeRenderer(search_paths=[custom_tpl_dir], static_url_prefix="/cdn/")
-    node = Span(variant="default", inlines=[Text("Prefix test")])
-    output = renderer.render(node)
-    assert '<span data-prefix="/cdn/">Prefix test</span>' in output
-
-
-def test_render_static_url_prefix_context_override(tmp_path):
-    """Test explicit context['static_url_prefix'] overrides renderer default and instance prefix."""
-    custom_tpl_dir = tmp_path / "templates"
-    custom_tpl_dir.mkdir()
-    tpl_content = "<span data-prefix=\"${ctx['static_url_prefix']}\">${node.plain_text}</span>"
-    (custom_tpl_dir / "span.html").write_text(tpl_content)
-
-    renderer = AsciiDoctypeRenderer(
-        search_paths=[custom_tpl_dir], static_url_prefix="/default_prefix/"
-    )
-    node = Span(variant="default", inlines=[Text("Override test")])
-    output = renderer.render(node, context={"static_url_prefix": "/custom_override/"})
-    assert '<span data-prefix="/custom_override/">Override test</span>' in output
+    renderer = AsciiDoctypeRenderer(search_paths=[custom_tpl_dir])
+    span = Span(variant="default", inlines=[Text("Context pass-through")])
+    output = renderer.render(span, context={"static_url_prefix": "/assets/"})
+    assert '<span data-prefix="/assets/">Context pass-through</span>' in output
 
 
 def test_plugin_search_paths_adds_to_search_paths(tmp_path):
@@ -514,10 +487,148 @@ def test_clear_caches_clears_loader_and_audit_caches(tmp_path: Path):
 
 
 def test_view_spec_defaults():
-    """Verify ViewSpec frozen/slotted dataclass fields and default language."""
+    """Verify ViewSpec frozen/slotted dataclass fields and default language/content_type."""
     spec = ViewSpec(id="ast", label="AST", content="<pre/>")
     assert spec.id == "ast"
     assert spec.label == "AST"
     assert spec.content == "<pre/>"
     assert spec.language == ""
+    assert spec.content_type == "text"
     assert not hasattr(spec, "__dict__")
+
+    html_spec = ViewSpec(id="preview", label="Preview", content="<b>ok</b>", content_type="html")
+    assert html_spec.content_type == "html"
+
+
+def test_get_derived_views_validates_viewspec_returns():
+    """Verify get_derived_views validates ViewSpec sequence returns and rejects str/bytes."""
+    node = Paragraph([Text("hi")])
+
+    def valid_provider(_n, ctx):
+        assert isinstance(ctx, dict)
+        return [ViewSpec(id="v1", label="V1", content="ok", content_type="code", language="py")]
+
+    renderer = AsciiDoctypeRenderer(view_providers=[lambda _n, _c: None, valid_provider])
+    views = renderer.get_derived_views(node)
+    assert len(views) == 1
+    assert views[0].content_type == "code"
+
+    for bad_ret in ("not-a-view", b"bytes", {"id": "x"}, ["raw-str"]):
+        bad_renderer = AsciiDoctypeRenderer(view_providers=[lambda _n, _c, r=bad_ret: r])
+        with pytest.raises(TypeError):
+            bad_renderer.get_derived_views(node)
+
+
+def test_search_paths_rejects_bare_str_bytes_pathlike(tmp_path: Path):
+    """Verify bare str, bytes, and os.PathLike are rejected for search_paths/plugin_search_paths."""
+    for bad in (str(tmp_path), b"/tmp/foo", tmp_path):
+        with pytest.raises(TypeError):
+            AsciiDoctypeRenderer(search_paths=bad)  # type: ignore[arg-type]
+        with pytest.raises(TypeError):
+            AsciiDoctypeRenderer(plugin_search_paths=bad)  # type: ignore[arg-type]
+
+
+def test_render_source_forwards_parse_options():
+    """Verify render_source forwards parser and resolver options to asciidoctrine.parse()."""
+    loader = MemoryLoader(
+        {"inc.adoc": "From memory loader.\n"},
+        base_dir="/virtual",
+    )
+    catalog = WorkspaceCatalog()
+
+    out_included = render_source(
+        "= Doc\n\ninclude::inc.adoc[]\n",
+        base_dir="/virtual",
+        loader=loader,
+        catalog=catalog,
+        current_file_id="main.adoc",
+    )
+    assert "From memory loader." in out_included
+
+    out_no_pre = render_source(
+        "include::inc.adoc[]\n",
+        base_dir="/virtual",
+        preprocess_directives=False,
+        loader=loader,
+    )
+    assert "From memory loader." not in out_no_pre
+
+    def custom_macro(node, _resolver):
+        return Paragraph([Text("Expanded macro")])
+
+    out_macro = render_source(
+        "widget::demo[]\n",
+        macro_handlers={"widget": custom_macro},
+    )
+    assert "Expanded macro" in out_macro
+
+
+def test_render_file_one_shot(tmp_path: Path):
+    """Verify render_file parses and renders files from disk or MemoryLoader."""
+    adoc_file = tmp_path / "sample.adoc"
+    adoc_file.write_text("= File Guide\n\nHello *file*.\n", encoding="utf-8")
+
+    html = render_file(adoc_file)
+    assert "File Guide" in html
+    assert "<strong>file</strong>" in html
+
+    xhtml = render_file(adoc_file, target_format="xhtml")
+    assert "<?xml" in xhtml
+    assert "<strong>file</strong>" in xhtml
+
+    mem = MemoryLoader({"sub.adoc": "Virtual *content*.\n"}, base_dir="/docs")
+    mem_html = render_file("sub.adoc", base_dir="/docs", loader=mem)
+    assert "<strong>content</strong>" in mem_html
+
+
+def test_template_cache_key_includes_node_type_and_is_thread_safe():
+    """Verify dispatch cache_key includes type(effective_node) and concurrent render is safe."""
+    import concurrent.futures
+
+    renderer = AsciiDoctypeRenderer(target_format="html5")
+    img_block = Image(target="block.png", alt="b")
+    img_inline = InlineImage(target="inline.png", alt="i")
+
+    out_block = renderer.render(img_block)
+    out_inline = renderer.render(img_inline)
+    assert '<div class="imageblock">' in out_block
+    assert '<span class="image-inline">' in out_inline
+
+    keys = list(renderer._template_cache.keys())
+    assert any(k[0] is Image and k[1] == "image" for k in keys)
+    assert any(k[0] is InlineImage and k[1] == "image" for k in keys)
+
+    def worker(idx: int) -> str:
+        return renderer.render(Paragraph([Text(f"msg-{idx}")]))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(worker, range(24)))
+    assert len(results) == 24
+    assert all("<p>msg-" in r for r in results)
+
+
+def test_icon_rendering_html5_and_xhtml():
+    """Verify Icon nodes render via core icon.html under strict_nodes=True in HTML5 and XHTML."""
+    icon = Icon(target="heart", alt="Heart", attributes={"role": "red"})
+    for fmt in ("html5", "xhtml"):
+        renderer = AsciiDoctypeRenderer(target_format=fmt, strict_nodes=True)
+        out = renderer.render(icon)
+        assert '<span class="icon red">' in out
+        assert '<i class="fa fa-heart" title="Heart"></i>' in out
+
+
+def test_exception_str_includes_node_and_span():
+    """Verify __str__() on rendering and security errors includes node/span info."""
+    span = SourceSpan(start_line=3, start_col=5, end_line=3, end_col=12, file="guide.adoc")
+    node = Paragraph([Text("bad")])
+    node.location = span
+
+    r_err = AsciiDoctypeRenderingError("render failed", node=node)
+    assert "render failed" in str(r_err)
+    assert "Paragraph at guide.adoc:3:5" in str(r_err)
+
+    s_err = AsciiDoctypeSecurityError("unsafe uri", node=node, uri="javascript:alert(1)")
+    assert "unsafe uri" in str(s_err)
+    assert "Paragraph at guide.adoc:3:5" in str(s_err)
+    assert s_err.uri == "javascript:alert(1)"
+    assert s_err.findings == ()

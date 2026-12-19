@@ -3,6 +3,7 @@
 import pytest
 from asciidoctrine.nodes import (
     BlockNode,
+    ExtensionBlock,
     Image,
     Listing,
     Open,
@@ -51,7 +52,7 @@ def test_passthrough_preserves_raw_html():
 
 def test_uri_scheme_sanitization_in_ref():
     """Verify dangerous URI schemes like javascript: are neutralized without mutating Node."""
-    renderer = AsciiDoctypeRenderer(target_format="html5", strict=False)
+    renderer = AsciiDoctypeRenderer(target_format="html5", strict_security=False)
     node = Ref(
         variant="link",
         target="javascript:alert('pwned')",
@@ -65,7 +66,7 @@ def test_uri_scheme_sanitization_in_ref():
 
 def test_src_scheme_sanitization_in_media():
     """Verify dangerous URI schemes in media target attributes are neutralized without mutating."""
-    renderer = AsciiDoctypeRenderer(target_format="html5", strict=False)
+    renderer = AsciiDoctypeRenderer(target_format="html5", strict_security=False)
     node = Image(target="javascript:alert(1)")
     output = renderer.render(node)
     assert "javascript:" not in output
@@ -73,15 +74,16 @@ def test_src_scheme_sanitization_in_media():
 
 
 def test_strict_mode_rejects_dangerous_uri():
-    """Verify strict=True raises AsciiDoctypeSecurityError on dangerous URI schemes."""
-    renderer = AsciiDoctypeRenderer(target_format="html5", strict=True)
+    """Verify strict_security=True raises AsciiDoctypeSecurityError on dangerous URI schemes."""
+    renderer = AsciiDoctypeRenderer(target_format="html5", strict_security=True)
     node = Ref(
         variant="link",
         target="javascript:alert(1)",
         inlines=[Text("Click me")],
     )
-    with pytest.raises(AsciiDoctypeSecurityError):
+    with pytest.raises(AsciiDoctypeSecurityError) as exc_info:
         renderer.render(node)
+    assert exc_info.value.uri == "javascript:alert(1)"
 
 
 def test_recursion_depth_limit_protection():
@@ -101,10 +103,95 @@ def test_recursion_depth_limit_protection():
 
 
 def test_strict_mode_rejects_unknown_node_type():
-    """Verify strict=True raises AsciiDoctypeRenderingError instead of falling back to container."""
-    renderer = AsciiDoctypeRenderer(target_format="html5", strict=True)
+    """Verify strict_nodes=True raises AsciiDoctypeRenderingError instead of falling back."""
+    renderer = AsciiDoctypeRenderer(target_format="html5", strict_nodes=True)
     node = BlockNode()
     node.name = "completely_unknown_macro_type"
 
     with pytest.raises(AsciiDoctypeRenderingError):
         renderer.render(node)
+
+
+@pytest.mark.parametrize(
+    "bad_uri",
+    [
+        "java\tscript:alert(1)",
+        " \x00javascript:alert(1)",
+        "vb\nscript:msgbox(1)",
+        "data:image/svg+xml,<svg onload=alert(1)/>",
+        "data:application/xhtml+xml,<html><script>alert(1)</script></html>",
+    ],
+)
+def test_uri_sanitization_blocks_control_ws_and_svg_xhtml_data_uris(bad_uri: str):
+    """Verify control/whitespace obfuscation and svg/xhtml data URIs are blocked."""
+    permissive = AsciiDoctypeRenderer(strict_security=False)
+    ref = Ref(variant="link", target=bad_uri, inlines=[Text("link")])
+    out = permissive.render(ref)
+    assert 'href=""' in out
+    assert ref.target == bad_uri
+
+    strict_r = AsciiDoctypeRenderer(strict_security=True)
+    with pytest.raises(AsciiDoctypeSecurityError) as exc_info:
+        strict_r.render(ref)
+    assert exc_info.value.uri == bad_uri
+
+
+def test_uri_sanitization_checks_target_and_src_independently():
+    """Verify a safe target does not short-circuit checking a dangerous src attribute."""
+    node = Image(target="https://safe.example/img.png")
+    node.src = "java\tscript:alert(1)"  # type: ignore[attr-defined]
+
+    permissive = AsciiDoctypeRenderer(strict_security=False)
+    out = permissive.render(node)
+    assert "https://safe.example/img.png" in out
+
+    strict_r = AsciiDoctypeRenderer(strict_security=True)
+    with pytest.raises(AsciiDoctypeSecurityError) as exc_info:
+        strict_r.render(node)
+    assert exc_info.value.uri == "java\tscript:alert(1)"
+
+
+def test_template_path_traversal_rejected_or_falls_back():
+    """Verify invalid node_name and node_kind reject traversal attempts."""
+    bad_node = BlockNode()
+    bad_node.name = "../../etc/passwd"
+    bad_node.blocks = [Paragraph([Text("safe-inner")])]  # type: ignore[attr-defined]
+
+    bad_ext = ExtensionBlock(kind="../secret", blocks=[Paragraph([Text("ext-inner")])])
+
+    permissive = AsciiDoctypeRenderer(strict_security=False)
+    assert "adoc-fallback" in permissive.render(bad_node)
+    assert "adoc-fallback" in permissive.render(bad_ext)
+
+    strict_r = AsciiDoctypeRenderer(strict_security=True)
+    with pytest.raises(AsciiDoctypeSecurityError):
+        strict_r.render(bad_node)
+    with pytest.raises(AsciiDoctypeSecurityError):
+        strict_r.render(bad_ext)
+
+
+def test_allow_passthrough_policy():
+    """Verify allow_passthrough=False escapes raw markup or raises under strict_security."""
+    node = Passthrough(inlines=[Text("<script>alert(1)</script>")])
+
+    escaped_renderer = AsciiDoctypeRenderer(allow_passthrough=False, strict_security=False)
+    out = escaped_renderer.render(node)
+    assert "<script>" not in out
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in out
+
+    strict_renderer = AsciiDoctypeRenderer(allow_passthrough=False, strict_security=True)
+    with pytest.raises(AsciiDoctypeSecurityError):
+        strict_renderer.render(node)
+
+
+def test_loader_lookup_only_ignores_template_not_found_value_error():
+    """Verify non-'Template not found:' ValueError propagates as AsciiDoctypeRenderingError."""
+    renderer = AsciiDoctypeRenderer()
+
+    class BadLoader:
+        def __getitem__(self, key: str):
+            raise ValueError("Corrupted template header")
+
+    renderer.loader = BadLoader()  # type: ignore[assignment]
+    with pytest.raises(AsciiDoctypeRenderingError, match="Corrupted template header"):
+        renderer.render(Paragraph([Text("hi")]))

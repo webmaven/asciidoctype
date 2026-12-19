@@ -13,18 +13,29 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === Added
 
-* **One-Shot `render_source()` & Typed `ViewSpec` (`Task 8.5B`):** Added `asciidoctype.render_source(source, *, base_dir=None, strict_parse=True, ...)` to parse and render AsciiDoc strings in one step, and introduced frozen/slotted `ViewSpec` dataclass (`id`, `label`, `content`, `language`) replacing raw `dict` views on `ViewProvider` and `AsciiDoctypeRenderer.get_derived_views()`.
-* **Ecosystem `AsciiDoctypeError` Root & Public Exports:** Introduced `AsciiDoctypeError` (inheriting from `asciidoctrine.AsciiDocError`) as parent of `AsciiDoctypeRenderingError(node=..., span=...)` and `AsciiDoctypeSecurityError`, and exported `__version__`, `AsciiDoctypeError`, `ViewSpec`, `lint_template_source`, `audit_template_directory`, `clear_caches`, and `render_source` in `asciidoctype.__all__`.
+* **One-Shot `render_source()`, `render_file()`, & Typed `ViewSpec`:** Added `asciidoctype.render_source(source, ...)` and `asciidoctype.render_file(path, ...)` forwarding `strict` (parsing), `preprocess_directives`, `loader`, `catalog`, `current_file_id`, and `macro_handlers`, plus frozen/slotted `ViewSpec` (`id`, `label`, `content`, `language`, `content_type`).
+* **Ecosystem `AsciiDoctypeError` Root & Public Exports:** Introduced `AsciiDoctypeError` (inheriting from `asciidoctrine.AsciiDocError`) as direct parent of `AsciiDoctypeRenderingError` and `AsciiDoctypeSecurityError(..., findings=..., uri=...)`, and exported `lint_template_file`, `lint_template_directory`, `render_file`, and `linter.__all__`.
+* **Core `icon.html` & Table `<tfoot>` Rendering:** Added `core_templates/html5/icon.html` for `Icon` (`node.name == "icon"`) and updated `core_templates/html5/table.html` for `TableSections(header, body, footer)` with `<tfoot>` output.
 
 === Changed
 
+* **Hardening Pass 2a — Split `strict` Policy & 1.0 API Lock-In:**
+** Replaced overloaded `strict: bool = False` on `AsciiDoctypeRenderer.__init__`, `render()`, `render_source()`, and `render_file()` with `strict_security: bool = False`, `strict_nodes: bool = False`, and `allow_passthrough: bool = True`, and removed Golem-specific `static_url_prefix` from core signatures.
+** Updated `ViewProvider` to `Callable[[Node, Mapping[str, Any]], Sequence[ViewSpec] | None]` and validated `ViewSpec` returns in `get_derived_views()` (rejecting `str`/`bytes`).
+** Added `code: str` to `TemplateFinding`, switched `audit_search_paths()` to per-file `(resolved_path, mtime_ns, size)` fingerprints with deduplicated `paths` and full-findings reporting, guarded `self._template_cache` with a `threading.Lock` keyed with `type(effective_node)`, and dropped unused `ctx` from `highlight_code(node)`.
 * **Zero-Regret 1.0 Public Surface & Location-Aware Diagnostics (`Task 8.5B`):**
-** Replaced verbose `AsciiDoctypeRenderer.render()` failure messages with concise, `SourceSpan`-aware diagnostics (`"Failed to render <Node> at file:line:col (format='html5'): <err>"`) carrying `node` and `span` attributes on `AsciiDoctypeRenderingError`.
+** Replaced verbose `AsciiDoctypeRenderer.render()` failure messages with concise, `SourceSpan`-aware diagnostics (`"Failed to render <Node> at file:line:col (format='html5'): <err>"`) carrying `node` and `span` attributes and `__str__()` formatting on `AsciiDoctypeRenderingError` and `AsciiDoctypeSecurityError`.
 ** Enforced keyword-only `*` options and `str | os.PathLike[str]` path parameters on `AsciiDoctypeRenderer.__init__()`, `render()`, `audit_template()`, `audit_template_directory(*, recursive=True)`, and `audit_search_paths(*, strict=False)`.
 ** Upgraded `TemplateFinding` to `@dataclass(frozen=True, slots=True)` with `severity: Literal["warning", "error"]`.
 ** Replaced `clear_loader_cache()` / `clear_audit_cache()` in `asciidoctype.__all__` with unified `clear_caches()`.
 * **Typed `asciidoctrine.Node` Pipeline (Breaking):** Migrated `AsciiDoctypeRenderer`, `asciidoctype.render()`, `ViewProvider`, and all core Chameleon templates (`core_templates/{html5,xhtml}/`) to consume typed `asciidoctrine.Node` instances exclusively (raising `TypeError` on raw ASG `dict` or non-`Node` inputs). Replaced deleted `extract_plain_text`, `get_document_title`, and `partition_table_rows` helpers with `node.plain_text`, `doc.document_title`, `table.partition_rows()`, `ColumnSpec`, and `FootnoteEntry` attributes; shallow-copy `Node` on permissive dangerous-URI sanitization without mutating caller objects.
 * **Documentation Portal (Golem Migration):** Added Golem documentation configuration (`[tool.golem]` in `pyproject.toml`), `docs/` portal, GitHub Pages deployment workflow (`.github/workflows/deploy-docs.yml`), and adopted the shared **Malachite** green/gold theme (`themes/malachite/`).
+
+=== Fixed
+
+* **Template Path Traversal & Loader Error Narrowing:** Validated `node_name` and `node_kind` against `^[a-zA-Z0-9][a-zA-Z0-9_-]*$` before template lookup and narrowed `except ValueError` to missing-template errors.
+* **Static Linter Bypass Hardening:** Detected `structure:` colon syntax, `${structure:...}` interpolation, multiline directives, and compound `structure` expressions via AST validation; removed global mutable `_TRUSTED_MARKUP_NAMES` in favor of `trusted_methods` / `renderer_cls` inspection; rejected bare `str`/`bytes`/`PathLike` in `search_paths` and `plugin_search_paths`.
+* **URI Sanitization Hardening:** Stripped ASCII control/whitespace (`[\x00-\x20]+`) before scheme checks, checked `target` and `src` independently, and blocked `data:image/svg+xml` and `data:application/xhtml+xml`.
 
 == [0.2.0a1] - 2026-12-18
 

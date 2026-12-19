@@ -15,6 +15,8 @@ from .linter import (
     audit_search_paths,
     audit_template,
     audit_template_directory,
+    lint_template_directory,
+    lint_template_file,
     lint_template_source,
     trusted_markup,
 )
@@ -26,6 +28,7 @@ from .renderer import (
     ViewSpec,
     clear_caches,
     render,
+    render_file,
     render_source,
 )
 
@@ -48,8 +51,11 @@ __all__ = [
     "audit_template",
     "audit_template_directory",
     "clear_caches",
+    "lint_template_directory",
+    "lint_template_file",
     "lint_template_source",
     "render",
+    "render_file",
     "render_source",
     "trusted_markup",
 ]

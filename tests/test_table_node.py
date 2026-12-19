@@ -1,6 +1,6 @@
 """Tests for table node rendering in HTML5 and XHTML."""
 
-from asciidoctrine import ColumnSpec
+from asciidoctrine import ColumnSpec, TableSections
 from asciidoctrine.nodes import Paragraph, Table, TableCell, TableRow, Text
 
 from asciidoctype import AsciiDoctypeRenderer
@@ -189,29 +189,55 @@ def test_extract_col_widths():
 
 
 def test_table_partition_rows_method():
-    """Verify Table.partition_rows() partitions rows into header and body rows."""
+    """Verify Table.partition_rows() returns TableSections(header, body, footer)."""
     row1 = TableRow(cells=[_make_cell("A"), _make_cell("B")])
     row2 = TableRow(cells=[_make_cell("1"), _make_cell("2")])
     row3 = TableRow(cells=[_make_cell("3"), _make_cell("4")])
 
     # Table with header option as string
     tbl_opt_str = Table(attributes={"options": "header"}, rows=[row1, row2, row3])
-    head, body = tbl_opt_str.partition_rows()
-    assert head == [row1]
-    assert body == [row2, row3]
+    sections = tbl_opt_str.partition_rows()
+    assert isinstance(sections, TableSections)
+    assert sections.header == [row1]
+    assert sections.body == [row2, row3]
+    assert sections.footer == []
 
-    # Table with header option as list
-    tbl_opt_list = Table(attributes={"options": ["header", "autowidth"]}, rows=[row1, row2])
-    head, body = tbl_opt_list.partition_rows()
-    assert head == [row1]
-    assert body == [row2]
+    # Table with header and footer options as list
+    tbl_opt_list = Table(
+        attributes={"options": ["header", "footer", "autowidth"]}, rows=[row1, row2, row3]
+    )
+    sections_hf = tbl_opt_list.partition_rows()
+    assert sections_hf.header == [row1]
+    assert sections_hf.body == [row2]
+    assert sections_hf.footer == [row3]
 
-    # Table without header option
+    # Table without header or footer options
     tbl_no_header = Table(attributes={}, rows=[row1, row2])
-    head, body = tbl_no_header.partition_rows()
-    assert head == []
-    assert body == [row1, row2]
+    sections_plain = tbl_no_header.partition_rows()
+    assert sections_plain.header == []
+    assert sections_plain.body == [row1, row2]
+    assert sections_plain.footer == []
 
     # Empty table
     tbl_empty = Table()
-    assert tbl_empty.partition_rows() == ([], [])
+    assert tbl_empty.partition_rows() == TableSections(header=[], body=[], footer=[])
+
+
+def test_render_table_with_footer_html5_and_xhtml():
+    """Verify table.html renders <tfoot> when TableSections.footer is non-empty."""
+    for fmt in ("html5", "xhtml"):
+        renderer = AsciiDoctypeRenderer(target_format=fmt)
+        node = Table(
+            attributes={"options": "header,footer"},
+            rows=[
+                TableRow(cells=[_make_cell("Header", wrap_paragraph=True)]),
+                TableRow(cells=[_make_cell("Body", wrap_paragraph=True)]),
+                TableRow(cells=[_make_cell("Footer", halign="right", wrap_paragraph=True)]),
+            ],
+        )
+        output = renderer.render(node)
+        assert "<thead>" in output
+        assert "<tbody>" in output
+        assert "<tfoot>" in output
+        assert '<td class="halign-right"><p>Footer</p></td>' in output
+        assert "</tfoot>" in output

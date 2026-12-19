@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import asciidoctype.linter as linter_mod
 from asciidoctype import AsciiDoctypeRenderer, TemplateFinding
 from asciidoctype.exceptions import AsciiDoctypeSecurityError, AsciiDoctypeSecurityWarning
 from asciidoctype.linter import (
@@ -15,7 +16,10 @@ from asciidoctype.linter import (
     audit_template,
     audit_template_directory,
     clear_audit_cache,
+    lint_template_directory,
+    lint_template_file,
     lint_template_source,
+    trusted_markup,
 )
 
 
@@ -66,11 +70,11 @@ def test_linter_warns_on_custom_search_path(tmp_path: Path):
     )
 
     with pytest.warns(AsciiDoctypeSecurityWarning):
-        AsciiDoctypeRenderer(search_paths=[custom_dir], strict=False)
+        AsciiDoctypeRenderer(search_paths=[custom_dir], strict_security=False)
 
 
 def test_strict_mode_raises_on_unsafe_template(tmp_path: Path):
-    """Verify renderer with strict=True raises AsciiDoctypeSecurityError on unsafe templates."""
+    """Verify strict_security=True raises AsciiDoctypeSecurityError on unsafe templates."""
     custom_dir = tmp_path / "custom_theme_strict"
     custom_dir.mkdir()
     bad_template = custom_dir / "heading.html"
@@ -79,8 +83,9 @@ def test_strict_mode_raises_on_unsafe_template(tmp_path: Path):
         encoding="utf-8",
     )
 
-    with pytest.raises(AsciiDoctypeSecurityError):
-        AsciiDoctypeRenderer(search_paths=[custom_dir], strict=True)
+    with pytest.raises(AsciiDoctypeSecurityError) as exc_info:
+        AsciiDoctypeRenderer(search_paths=[custom_dir], strict_security=True)
+    assert len(exc_info.value.findings) == 1
 
 
 def test_lint_compilation_syntax_error():
@@ -194,7 +199,7 @@ def test_audit_cache_nonexistent_and_empty_dirs(tmp_path: Path):
 
 
 def test_audit_cache_sorted_after_resolving():
-    """Verify search paths in cache key are sorted after resolving canonical paths."""
+    """Verify search paths in cache key are sorted and use per-file fingerprint."""
     clear_audit_cache()
     dir_a = Path("src").resolve()
     dir_b = Path("tests")
@@ -202,11 +207,15 @@ def test_audit_cache_sorted_after_resolving():
     key = list(_audit_cache.keys())[0]
     assert key == tuple(sorted(str(p.resolve()) for p in [dir_a, dir_b]))
     val = _audit_cache[key]
-    assert isinstance(val, tuple) and len(val) == 4
-    max_mtime_ns, total_size, file_count, findings = val
-    assert isinstance(max_mtime_ns, int)
-    assert isinstance(total_size, int)
-    assert isinstance(file_count, int)
+    assert isinstance(val, tuple) and len(val) == 3
+    fingerprint, allowed_names, findings = val
+    assert isinstance(fingerprint, tuple) and len(fingerprint) > 0
+    for fp_entry in fingerprint:
+        resolved_path, mtime_ns, size = fp_entry
+        assert isinstance(resolved_path, str)
+        assert isinstance(mtime_ns, int)
+        assert isinstance(size, int)
+    assert isinstance(allowed_names, tuple)
     assert isinstance(findings, list)
 
 
@@ -345,3 +354,106 @@ def test_linter_accepts_str_and_pathlike_and_keyword_only(tmp_path: Path):
         audit_template_directory(tmp_path, True)  # type: ignore[misc]
     with pytest.raises(TypeError):
         audit_search_paths([tmp_path], False)  # type: ignore[misc]
+
+
+def test_linter_detects_structure_colon_and_interpolation_bypasses():
+    """Verify structure: colon syntax in tal:replace/content and ${structure:...} are flagged."""
+    tpl = """<div>
+    <span tal:replace="structure: node.value" />
+    <span tal:content='structure: python: node.raw' />
+    <p>${structure: node.xss}</p>
+    <p>${structure node.xss2}</p>
+    <span tal:replace="structure: renderer.render(inline, ctx)" />
+    <p>${structure: renderer.render(inline, ctx)}</p>
+</div>"""
+    findings = lint_template_source(tpl, template_name="colon.html")
+    unsafe = [f for f in findings if f.code == "unsafe-structure"]
+    assert len(unsafe) == 4
+    assert [f.line_number for f in unsafe] == [2, 3, 4, 5]
+    assert lint_template_source("<p>${structure: renderer.render(inline, ctx)}</p>") == []
+
+
+def test_linter_detects_multiline_structure_directives():
+    """Verify multiline tal:replace/content and ${structure:...} directives are scanned."""
+    tpl = """<div>
+    <span
+        tal:replace="structure
+            python: node.raw_html" />
+    <p>${structure:
+        node.more_raw
+    }</p>
+</div>"""
+    findings = lint_template_source(tpl, template_name="multiline.html")
+    assert len(findings) == 2
+    assert findings[0].line_number == 3
+    assert findings[1].line_number == 5
+
+
+def test_linter_rejects_compound_structure_expressions():
+    """Verify compound expressions combining trusted calls with untrusted payloads are flagged."""
+    tpl = """<div tal:define="sneaky python:renderer.render(a, ctx) + node.raw">
+    <span tal:replace="structure renderer.render(a, ctx) + node.raw" />
+    <span tal:replace="structure node.raw + renderer.render(a, ctx)" />
+    <span tal:replace="structure f'{renderer.render(a, ctx)}{node.raw}'" />
+    <span tal:replace="structure renderer.render(a, ctx) or node.raw" />
+    <span tal:replace="structure renderer.render(a, ctx).strip()" />
+    <span tal:replace="structure sneaky" />
+</div>"""
+    findings = lint_template_source(tpl, template_name="compound.html")
+    assert len(findings) == 6
+    assert all(f.code == "unsafe-structure" for f in findings)
+
+
+def test_linter_trusted_methods_and_custom_renderer_cls():
+    """Verify trusted_methods and renderer_cls control @trusted_markup allowlisting."""
+
+    class CustomRenderer(AsciiDoctypeRenderer):
+        @trusted_markup
+        def render_widget(self, node):
+            return "<span>ok</span>"
+
+    tpl = '<div tal:replace="structure renderer.render_widget(node)" />'
+    assert len(lint_template_source(tpl)) == 1
+    assert len(lint_template_source(tpl, renderer_cls=CustomRenderer)) == 0
+    assert len(lint_template_source(tpl, trusted_methods=["render_widget"])) == 0
+
+
+def test_linter_file_and_directory_raise_on_missing_paths(tmp_path: Path):
+    """Verify lint_template_file and lint_template_directory raise on missing paths."""
+    with pytest.raises(FileNotFoundError):
+        lint_template_file(tmp_path / "missing.html")
+    with pytest.raises(NotADirectoryError):
+        lint_template_directory(tmp_path / "missing_dir")
+
+
+def test_audit_search_paths_dedupes_rejects_bare_str_and_reports_all(tmp_path: Path):
+    """Verify audit_search_paths deduplicates paths, rejects bare str, and reports all findings."""
+    for bad in (str(tmp_path), b"/tmp/x", tmp_path):
+        with pytest.raises(TypeError):
+            audit_search_paths(bad)  # type: ignore[arg-type]
+
+    d = tmp_path / "theme"
+    d.mkdir()
+    (d / "a.html").write_text('<div tal:replace="structure node.a" />', encoding="utf-8")
+    (d / "b.html").write_text('<div tal:content="structure: node.b" />', encoding="utf-8")
+
+    # Duplicate path entries should not duplicate findings
+    with pytest.warns(AsciiDoctypeSecurityWarning):
+        findings = audit_search_paths([d, str(d)], strict=False)
+    assert len(findings) == 2
+
+    with pytest.raises(AsciiDoctypeSecurityError) as exc_info:
+        audit_search_paths([d], strict=True)
+    assert len(exc_info.value.findings) == 2
+    assert "a.html" in str(exc_info.value)
+    assert "b.html" in str(exc_info.value)
+
+
+def test_linter_exports_and_syntax_error_code():
+    """Verify linter.__all__ exports and syntax-error finding code."""
+    assert hasattr(linter_mod, "__all__")
+    for sym in ("lint_template_file", "lint_template_directory", "audit_search_paths"):
+        assert sym in linter_mod.__all__
+
+    findings = lint_template_source("<div tal:condition='not valid python: :::'>")
+    assert findings[0].code == "syntax-error"

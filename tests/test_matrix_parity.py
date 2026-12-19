@@ -19,6 +19,7 @@ from asciidoctrine.nodes import (
     DescriptionListTerm,
     Document,
     Example,
+    Icon,
     Image,
     InlineImage,
     Kbd,
@@ -260,6 +261,7 @@ def test_matrix_inlines_and_media(target_format: str):
         Ref(variant="link", target="https://example.com", inlines=[Text("Link")]),
         fn_ref,
         InlineImage(target="icon.png", alt="Icon"),
+        Icon(target="heart", alt="Heart"),
         Break(),
     ]
 

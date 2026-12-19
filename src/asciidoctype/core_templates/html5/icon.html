@@ -1,0 +1,1 @@
+<tal:block tal:define="role node.role; icon_class python:('icon' + (' ' + role if role else '')).strip(); icon_name python:node.target or ''"><span tal:attributes="id node.id; class icon_class"><i tal:attributes="class python:'fa fa-' + icon_name if icon_name else 'fa'; title python:node.attributes.get('title') or (node.alt or None)"></i></span></tal:block>
