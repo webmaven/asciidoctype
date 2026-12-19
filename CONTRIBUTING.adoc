@@ -78,7 +78,7 @@ link:AGENTS.adoc[AGENTS.adoc §Development Workflow Commands].
 
 * CSS, JavaScript, or any visual styling.
 * Features that write to disk.
-* Features that modify the incoming ASG node dicts.
+* Features that mutate the incoming `asciidoctrine.Node` objects.
 * Features that couple AsciiDoctype to a specific orchestrator (Golem, etc.).
 * Markdown documentation files.
 

@@ -193,8 +193,11 @@ class AsciiDoctypeRenderer:
 
     [source,python]
     ----
+    from asciidoctrine import parse
+
     renderer = AsciiDoctypeRenderer(target_format="html5", strict_security=True)
-    html_output = renderer.render(node)
+    doc = parse("Hello, *world*!")
+    html_output = renderer.render(doc)
     ----
     """
 

@@ -16,7 +16,7 @@ link:CONTRIBUTING.adoc[CONTRIBUTING.adoc].
 
 === Prerequisites
 
-* Python 3.9 or later
+* Python 3.11 or later
 * `git`
 * `gh` (GitHub CLI, preferred for cloning/branching)
 
@@ -94,11 +94,10 @@ AsciiDoctype uses strict Red/Green TDD:
 . Clean up and commit.
 
 For template integration testing, use a TCK-style approach: tests should parse
-raw AsciiDoc source strings using `asciidoctrine.lark_parser.parse_to_ast` and
-`asciidoctrine.resolver.ASGResolver`, then render the resulting ASG through
-`AsciiDoctypeRenderer` and assert on the HTML/XHTML string output. This ensures
-templates are tested against real, faithful ASG structures rather than
-hand-crafted mock dicts.
+raw AsciiDoc source strings using `asciidoctrine.parse()`, then render the
+resulting `Document` node through `AsciiDoctypeRenderer` (or `render_source()`)
+and assert on the HTML/XHTML string output. This ensures templates are tested
+against real, faithful typed `Node` trees rather than hand-crafted mock objects.
 
 [IMPORTANT]
 ====
@@ -113,12 +112,14 @@ coverage will not be merged.
 When adding a new node template:
 
 * [ ] Read the ASG node schema in `ARCHITECTURE.adoc §5`.
-* [ ] Write failing tests using TCK-style integration testing (parsing AsciiDoc with `asciidoctrine.lark_parser.parse_to_ast` and `asciidoctrine.resolver.ASGResolver`, rendering the result with `AsciiDoctypeRenderer`, asserting on the HTML string output).
+* [ ] Write failing tests using TCK-style integration testing (parsing AsciiDoc with `asciidoctrine.parse()`, rendering the result with `AsciiDoctypeRenderer`, asserting on the HTML string output).
 * [ ] Write failing tests in `tests/test_html5_<node>.py`.
 * [ ] Write failing tests in `tests/test_xhtml_<node>.py` (if XHTML-specific
       behaviour exists).
 * [ ] Implement `core_templates/html5/<node>.html` with no trailing newline.
-* [ ] Implement `core_templates/xhtml/<node>.html` with no trailing newline.
+* [ ] Implement `core_templates/xhtml/<node>.html` with no trailing newline only if
+      XHTML 1.0 Strict output differs from HTML5 (otherwise `xhtml` falls back to
+      `html5/` automatically).
 * [ ] Verify all 42+ existing tests still pass.
 * [ ] Run pre-commit checks (`./.venv/bin/pre-commit run --all-files`).
 * [ ] Run coverage and confirm no regressions.
@@ -127,38 +128,38 @@ When adding a new node template:
 
 === Template Guidelines
 
-* Use Python-style attribute access in expressions:
-  `node.get('attributes', {}).get('id')` rather than TAL path expressions
-  (`node/attributes/id`) which do not work with plain `dict` objects.
-  TAL path syntax _is_ valid on Chameleon-provided objects (e.g.
-  `repeat/item/index` on the built-in `RepeatDict`), but `node`, `ctx`, and
-  all other plain-dict variables in the template namespace require Python
-  expression syntax.
+* Use typed `asciidoctrine.Node` attributes and properties in template
+  expressions (`node.id`, `node.role`, `node.blocks`, `node.inlines`,
+  `node.attributes.get('key')`, `node.partition_rows()`), and Python expression
+  syntax (`ctx.get('key')`) for the `ctx` dictionary.
+  TAL path syntax (`repeat/item/index`) works on Chameleon's built-in
+  `RepeatDict`, while `node` and `ctx` should use Python expressions.
 * Always use `structure renderer.render(child, ctx)` when emitting child
   node output. Without `structure`, HTML brackets are escaped.
 * Avoid newlines inside inline element templates (span, text, ref). Chameleon
   preserves whitespace, and stray newlines produce unwanted gaps in output.
-* Both `html5/` and `xhtml/` templates are required for every node.
-  The XHTML variant must use self-closing void elements (`<br />`).
+* `core_templates/html5/` provides the canonical template for every node.
+  `core_templates/xhtml/` only overrides templates where XHTML 1.0 Strict
+  differs from HTML5 (`break.html`, `document.html`, `image.html`,
+  `image_inline.html`, `thematic_break.html`); all other templates fall back to
+  `html5/`.
 
-=== Example: Minimal Template Pair
+=== Example: Minimal Template
 
 `src/asciidoctype/core_templates/html5/quote.html`:
 
 [source,xml]
 ----
-<blockquote tal:attributes="id node.get('attributes', {}).get('id');
-                             class node.get('attributes', {}).get('role')">
-    <tal:block tal:repeat="block node.get('blocks', [])"
+<blockquote tal:attributes="id node.id;
+                             class node.role">
+    <tal:block tal:repeat="block node.blocks"
                tal:replace="structure renderer.render(block, ctx)" />
 </blockquote>
 ----
 
-`src/asciidoctype/core_templates/xhtml/quote.html`:
-
-Same content — the XHTML `document.html` wrapper provides the namespace and
-DOCTYPE; inner block templates need no XHTML-specific changes unless they
-contain void elements.
+No separate `core_templates/xhtml/quote.html` is needed: the XHTML loader
+falls back to `html5/quote.html` automatically, while `xhtml/document.html`
+provides the XML declaration, DOCTYPE, and namespace.
 
 == Known Chameleon Quirks
 
@@ -169,9 +170,8 @@ contain void elements.
 |`tal:choose` does not exist
 |Use `tal:switch` / `tal:case` instead.
 
-|`NameError: value` in `text.html`
-|Use `node['value']` (KeyError propagates) or `node.get('value', '')`. The
-`node/value` path expression fails on plain dicts in recent Chameleon.
+|`Text` node value access
+|Use `node.value` (or `node.plain_text`) on `Text` nodes instead of dict indexing.
 
 |`NameError: container` when using `metal:block define-macro`
 |Do not use METAL macros in inline templates. Inline child iteration directly
@@ -185,8 +185,12 @@ single-line templates for inline elements (`span.html`, `text.html`).
 |Chameleon cannot change an element's tag name dynamically. Use separate
 `<h1>`, `<h2>`, … `<h6>` elements with `tal:condition="hlevel == N"` instead.
 
-|`modules` not available in template namespace
-|In templates, `modules` is not available in the Chameleon namespace. Use `__import__('package.module').module` or `__import__('package')` to import packages dynamically inside templates (used by `stem.html` and `passthrough.html` for `latex2mathml` and `asciimath2mathml`).
+|Dynamic helpers in templates (`modules` unavailable)
+|Do not call `__import__()` inside templates. Bind pre-escaped HTML/MathML
+generators as `@trusted_markup` methods on `AsciiDoctypeRenderer` (such as
+`renderer.render_math(...)`, `renderer.render_passthrough(...)`, and
+`renderer.highlight_code(...)`) so `asciidoctype.linter` verifies `structure`
+directives statically.
 |===
 
 == Project Standards
@@ -200,11 +204,9 @@ single-line templates for inline elements (`span.html`, `text.html`).
 
 === Template Style
 
-* One template per node type, one file per pipeline.
+* One base template per node type in `html5/`, plus `xhtml/` overrides only when XHTML differs.
 * No CSS or JavaScript in templates — AsciiDoctype is a headless renderer.
-* All attribute access defensive: `node.get('key', default)` never bare `node['key']`
-  (unless a missing key should propagate as an error, like `node['value']` in
-  `text.html`).
+* Use typed `Node` attributes (`node.id`, `node.role`, `node.blocks`, `node.inlines`, `node.plain_text`) and `node.attributes.get('key', default)` rather than dict-style `node.get(...)`.
 
 === Documentation
 
@@ -243,7 +245,7 @@ Examples:
 
 ----
 feat: implement list and listItem templates for HTML5 and XHTML
-fix: handle missing attributes dict in section template
+fix: handle missing title in section template
 docs: document ref node schema in ARCHITECTURE.adoc
 test: add coverage for xhtml listing block rendering
 ----
@@ -263,15 +265,13 @@ For full design rationale, see link:ARCHITECTURE.adoc[ARCHITECTURE.adoc §7 Desi
 |Only reads template files via `PageTemplateLoader`.
 
 |No mutation of input nodes
-|`node` and `ctx` dicts are read-only.
+|`node` (`asciidoctrine.Node`) and `ctx` are treated as read-only.
 
-|Dual template rule
-|Every node needs both `html5/` and `xhtml/` templates.
+|Layered XHTML fallback
+|`html5/` provides all base templates; `xhtml/` overrides only the 5 templates with XHTML-specific markup (`break`, `document`, `image`, `image_inline`, `thematic_break`).
 
-|Python-style attribute access
-|Use `node.get()`, not TAL path expressions, on plain dicts. TAL paths work
-on Chameleon-provided objects (e.g. `repeat/item/index`) but not on `node`
-or `ctx`.
+|Typed Node attribute access
+|Use `node.id`, `node.blocks`, `node.attributes.get(...)`, and `ctx.get(...)` instead of `node.get(...)` or TAL path expressions on `node`/`ctx`.
 
 |`structure` keyword required
 |Child rendering must use `structure` to prevent escaping.
@@ -281,6 +281,8 @@ or `ctx`.
 |===
 
 == Template Coverage Summary
+
+All 41 core templates live in `src/asciidoctype/core_templates/html5/`. The XHTML pipeline searches `core_templates/xhtml/` first (which overrides `break.html`, `document.html`, `image.html`, `image_inline.html`, and `thematic_break.html`) and falls back to `core_templates/html5/` for all remaining nodes.
 
 [cols="1,1,1",options="header"]
 |===
@@ -347,6 +349,10 @@ or `ctx`.
 |✅
 
 |`footnote`
+|✅
+|✅
+
+|`icon`
 |✅
 |✅
 
@@ -431,6 +437,10 @@ or `ctx`.
 |✅
 
 |`thematic_break`
+|✅
+|✅
+
+|`title`
 |✅
 |✅
 

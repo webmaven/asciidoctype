@@ -27,7 +27,7 @@ parser and an output orchestrator:
 │   AsciiDoctrine     │  Parser + TCK-compliant semantic graph
 │  (ASG producer)     │
 └──────────┬──────────┘
-           │  Python dict (via to_dict())
+           │  typed asciidoctrine.Node tree
            ▼
 ┌─────────────────────┐
 │   AsciiDoctype      │  ← THIS LIBRARY
@@ -41,75 +41,71 @@ parser and an output orchestrator:
 └──────────────────────────────┘
 ....
 
-**Key invariant:** AsciiDoctype never reads from disk (beyond template lookup),
-never writes to disk, and never modifies the ASG nodes it receives. It is a
-pure in-memory transformation — dict in, string out.
+**Key invariant:** AsciiDoctype never reads from disk (beyond template lookup
+and `render_file()` parsing), never writes to disk, and never mutates the
+caller's `Node` trees it receives (dangerous-URI sanitization in non-strict mode
+uses shallow copies). It is a pure in-memory transformation — `Node` in, string out.
 
 == 2. Core Components
 
-=== 2.1 `AsciiDoctypeRenderer` and `asciidoctype.render`
+=== 2.1 `AsciiDoctypeRenderer`, `render`, `render_source`, and `render_file`
 
 `AsciiDoctypeRenderer` is the primary rendering orchestrator. It is constructed once
 per rendering session (or once per target format) and reused across many `render()` calls.
 
-For one-off renders, `asciidoctype.render(node, target_format="html5")` provides a
-top-level functional shortcut.
+For one-off renders, `asciidoctype.render(node, target_format="html5")`,
+`asciidoctype.render_source(source, ...)`, and `asciidoctype.render_file(path, ...)`
+provide top-level functional shortcuts.
 
 [source,python]
 ----
 import asciidoctype
 
-# Top-level functional shortcut
+# Top-level functional shortcut on a typed Node
 html = asciidoctype.render(node, target_format="html5")
 
-# Class orchestrator
+# One-shot parse + render from raw AsciiDoc text
+full_html = asciidoctype.render_source("= Guide\n\nHello *world*.")
+
+# Class orchestrator (keyword-only options)
 renderer = asciidoctype.AsciiDoctypeRenderer(
     target_format="html5",         # or "xhtml"
-    search_paths=["theme/"],       # optional, ordered str or Path objects
-    highlighter=my_highlighter,    # optional Callable[[str, str], Optional[str]]
-    static_url_prefix="/static/",  # optional str, base URL for static assets (default: "/")
+    search_paths=["theme/"],       # optional, ordered str or PathLike objects
+    plugin_search_paths=["ext/"],  # optional plugin fallback directories
+    strict_security=False,         # reject unsafe templates, URIs, passthroughs
+    strict_nodes=False,            # raise on unknown node types without templates
+    allow_passthrough=True,        # emit or escape/reject passthrough markup
+    highlighter=my_highlighter,    # optional Callable[[str, str], str | None]
+    view_providers=[my_provider],  # optional ViewProvider sequence
 )
 ----
 
 **Responsibilities:**
 
 * Validate `target_format` and raise `ValueError` on bad values.
-* Incorporate globally registered plugin template directories ahead of caller-supplied `search_paths`, deduplicating entries while preserving precedence.
-* Build the ordered search path list, normalizing `str` and `Path` entries and appending the bundled core fallback last.
+* Build the ordered, deduplicated search path list from caller-supplied `search_paths`, `plugin_search_paths`, and bundled core fallbacks (`core_templates/xhtml/` then `core_templates/html5/` for `xhtml`, or `core_templates/html5/` for `html5`).
 * Acquire or initialize a cached `chameleon.PageTemplateLoader` instance via `_LOADER_CACHE` keyed by resolved search paths.
-* Audit custom search paths for template security and syntax validity (with caching via `_audit_cache`).
-* Memoize candidate template resolution in `_template_cache` for sub-millisecond node dispatch.
-* Inject `static_url_prefix` into the rendering context (`ctx`) for downstream template asset references.
-* Dispatch each incoming ASG node dict to the correct template via `render()`.
-* Wrap any template runtime error in `AsciiDoctypeRenderingError` for clean
-  diagnostics.
+* Audit custom search paths for template security and syntax validity (with caching via `_audit_cache`), raising `AsciiDoctypeSecurityError` when `strict_security=True`.
+* Memoize candidate template resolution in `_template_cache` (guarded by `_template_cache_lock`) for sub-millisecond node dispatch.
+* Dispatch each incoming `asciidoctrine.Node` instance to the matching template via `render()`, raising `TypeError` for non-`Node` inputs.
+* Enforce URI scheme validation (`target`, `src`), template name safety, recursion depth (`max_depth`), and cycle detection.
+* Wrap template runtime errors in `AsciiDoctypeRenderingError` with `SourceSpan` location diagnostics.
 
-==== Plugin Template Directory Registration
+==== Layered Plugin Search Paths & Derived Views
 
-Extensions and downstream packages can register template directories globally using class methods on `AsciiDoctypeRenderer`:
+Downstream extensions supply template directories via `plugin_search_paths` (without global mutable state) and derived block views via `view_providers`:
 
-[source,python]
-----
-# Register a plugin directory globally
-AsciiDoctypeRenderer.register_template_directory("my_plugin/templates")
+* **Search precedence:** Caller `search_paths` take precedence ahead of `plugin_search_paths`, which precede the bundled core fallback templates (see <<template-resolution-pipeline>>).
+* **Deduplication:** Resolved directory paths are deduplicated preserving first occurrence; bare `str`, `bytes`, or `os.PathLike` values are rejected with `TypeError`.
+* **Derived views (`ViewProvider` / `ViewSpec`):** Callables matching `Callable[[Node, Mapping[str, Any]], Sequence[ViewSpec] | None]` produce typed, frozen `ViewSpec` descriptors (`id`, `label`, `content`, `language`, `content_type`) collected via `renderer.get_derived_views(node, ctx)`.
 
-# Inspect currently registered directories
-plugin_dirs = AsciiDoctypeRenderer.get_registered_template_directories()
+=== 2.2 `AsciiDoctypeError`, `AsciiDoctypeRenderingError`, and `AsciiDoctypeSecurityError`
 
-# Reset registered directories (e.g. in test teardown or reloads)
-AsciiDoctypeRenderer.clear_registered_template_directories()
-----
+All package exceptions inherit from `AsciiDoctypeError(asciidoctrine.AsciiDocError)`:
 
-* **Thread safety:** Registry access is synchronized via an internal `threading.Lock` (`_PLUGIN_REGISTRY_LOCK`), guaranteeing safe concurrent registration from multiple threads or workers.
-* **Precedence:** Registered plugin directories take precedence ahead of caller-supplied `search_paths` and core fallbacks (see <<template-resolution-pipeline>>).
-* **Deduplication:** Path resolution ensures duplicate registrations of the same directory are ignored.
-* **Cache invalidation:** Calling `register_template_directory()` or `clear_registered_template_directories()` automatically clears `_LOADER_CACHE` so subsequently created renderers pick up the updated path hierarchy immediately.
-
-=== 2.2 `AsciiDoctypeRenderingError`
-
-A typed sentinel exception that carries the failing node name, the target
-pipeline, and the root cause. Callers can catch this to implement graceful
-degradation without catching every possible Python exception.
+* `AsciiDoctypeRenderingError`: Carries `message`, `node`, and `span` (`SourceSpan | None`), formatting template failures as `"Failed to render <Node> at <file>:<line>:<col> (format='<fmt>'): <err>"`.
+* `AsciiDoctypeSecurityError`: Carries `message`, `node`, `span`, `findings` (`tuple[TemplateFinding, ...]`), and `uri` (`str | None`).
+* `AsciiDoctypeSecurityWarning(UserWarning)`: Emitted when `strict_security=False` and template auditing detects suspicious `structure` directives.
 
 === 2.3 Chameleon `PageTemplateLoader` & Dispatch Caching
 
@@ -117,79 +113,81 @@ AsciiDoctype employs a two-tier caching architecture to maximize rendering throu
 
 ==== Compiled Loader Cache (`_LOADER_CACHE`)
 
-At the module level, `asciidoctype.renderer` maintains `_LOADER_CACHE`, a dictionary mapping canonical tuples of resolved search paths (`Tuple[str, ...]`) to `PageTemplateLoader` instances:
+At the module level, `asciidoctype.renderer` maintains `_LOADER_CACHE`, a lock-guarded dictionary mapping canonical tuples of resolved search paths (`tuple[str, ...]`) to `PageTemplateLoader` instances:
 
 [source,python]
 ----
-_LOADER_CACHE: Dict[Tuple[str, ...], PageTemplateLoader] = {}
+_LOADER_CACHE: dict[tuple[str, ...], PageTemplateLoader] = {}
 ----
 
-* **Cross-renderer sharing:** When multiple `AsciiDoctypeRenderer` instances are initialized with the same effective search paths (such as across web workers, parallel processing pipelines, or repeated rendering runs), they share the same compiled `PageTemplateLoader`. This eliminates redundant filesystem checks and Chameleon bytecode compilation.
-* **Invalidation:** The cache can be manually flushed using `asciidoctype.renderer.clear_loader_cache()`, and is automatically cleared whenever plugin directories are registered or cleared via `register_template_directory()` or `clear_registered_template_directories()`.
+* **Cross-renderer sharing:** When multiple `AsciiDoctypeRenderer` instances are initialized with the same effective search paths, they share the same compiled `PageTemplateLoader`, eliminating redundant filesystem checks and Chameleon bytecode compilation.
+* **Invalidation:** Both `_LOADER_CACHE` and `_audit_cache` are flushed together via `asciidoctype.clear_caches()`.
 
 ==== Per-Instance Dispatch Cache (`_template_cache`)
 
-Within each `AsciiDoctypeRenderer` instance, resolved template references are memoized in `_template_cache` keyed on `(node_name, type, variant)`:
+Within each `AsciiDoctypeRenderer` instance, resolved template references are memoized in `_template_cache` (synchronized via `self._template_cache_lock`) keyed on `(type(effective_node), node_name, node_type, node_variant, node_kind)`:
 
-* On first encounter of a node signature (e.g. `("paragraph", None, None)` or `("image", "inline", None)`), the renderer queries the loader's candidate list and caches the resolved `PageTemplate`.
+* On first encounter of a node signature (e.g. `(Paragraph, "paragraph", "block", None, None)` or `(InlineImage, "image", "inline", None, None)`), the renderer queries the loader's candidate list and caches the resolved `PageTemplate`.
 * Subsequent nodes with the same signature dispatch directly to the cached template, bypassing loader lookups entirely and enabling ultra-fast throughput on deeply nested documents.
 
-=== 2.4 MathML Conversion (`latex2mathml` and `asciimath2mathml`)
+=== 2.4 MathML Conversion & Trusted Renderer Helpers (`@trusted_markup`)
 
-AsciiDoctype relies on `latex2mathml` and `asciimath2mathml` as runtime dependencies. The `stem` and
-`passthrough` (with `latexmath` or `asciimath` styles) templates use them at render
-time to convert LaTeX equations and AsciiMath formulas into native MathML markup, eliminating the need
-for client-side JavaScript rendering engines like MathJax or KaTeX.
+AsciiDoctype relies on `latex2mathml` and `asciimath2mathml` as runtime dependencies. Rather than calling `__import__()` inside templates, `AsciiDoctypeRenderer` exposes `@trusted_markup`-decorated methods:
+
+* `render_math(formula, variant="asciimath", display="inline")` — converts AsciiMath or LaTeXmath formulas to native `<math>` MathML markup (with `display="block"` on block math).
+* `render_passthrough(node, ctx=None)` — emits raw passthrough content, or HTML-escapes / rejects under `allow_passthrough=False` and `strict_security=True`.
+* `highlight_code(node)` — invokes the configured `highlighter` callable while preserving `<i class="conum">` callout badges.
 
 === 2.5 Template Security Auditing (`asciidoctype.linter`)
 
-Static analysis utilities (`audit_search_paths`, `audit_template`, `audit_template_directory`, and `TemplateFinding`)
-audit custom template override directories for syntax errors, uncompilable Chameleon ZPT expressions, and unsafe `structure` directives that disable HTML escaping.
+Static analysis utilities (`lint_template_source`, `lint_template_file`, `lint_template_directory`, `audit_search_paths`, `audit_template`, `audit_template_directory`, `TemplateFinding`, and `@trusted_markup`) audit custom template override directories for syntax errors, uncompilable Chameleon ZPT expressions, and unsafe `structure` directives (including `structure:` colon syntax, `${structure:...}` interpolations, and `tal:define` bindings).
 
 ==== Audit Result Caching (`_audit_cache`)
 
-To eliminate filesystem traversal and parsing overhead on repeated renderer initializations (e.g. across test suites or batch document processing), `audit_search_paths` utilizes a thread-safe, bounded in-memory cache `_audit_cache` synchronized via `_AUDIT_CACHE_LOCK`:
+To eliminate filesystem traversal and parsing overhead on repeated renderer initializations, `audit_search_paths` utilizes a thread-safe in-memory cache `_audit_cache` synchronized via `_AUDIT_CACHE_LOCK`:
 
 [source,python]
 ----
 _AUDIT_CACHE_LOCK = threading.Lock()
-_audit_cache: dict[tuple[str, ...], tuple[float, int, list[TemplateFinding]]] = {}
+_audit_cache: dict[
+    tuple[str, ...],
+    tuple[_AuditFingerprint, tuple[str, ...], list[TemplateFinding]],
+] = {}
 ----
 
-* **Thread synchronization:** All reads and writes to `_audit_cache`, as well as cache flushes via `clear_audit_cache()`, acquire `_AUDIT_CACHE_LOCK`.
-* **Bounded cache key:** The dictionary is keyed solely on `sorted_paths_tuple: tuple[str, ...]`, the lexicographically sorted tuple of resolved search directory paths, bounding memory consumption strictly to the number of distinct path combinations queried.
-* **Cache value & automatic invalidation:** Each cache entry stores `(max_mtime, file_count, findings)`. A single-pass scan calculates the maximum file modification timestamp (`max_mtime`) and template file count (`file_count`). If both match the cached values, findings are returned defensively without re-reading or linting files from disk. If any template is modified, added, or removed, the entry is invalidated and overwritten in-place.
-* **Strict mode support:** When `strict=True`, cached findings are re-evaluated to raise `AsciiDoctypeSecurityError` immediately without re-reading the filesystem.
-* **Manual clearing:** The cache can be explicitly cleared using `asciidoctype.linter.clear_audit_cache()`.
+* **Thread synchronization:** All reads and writes to `_audit_cache`, as well as cache flushes via `clear_caches()`, acquire `_AUDIT_CACHE_LOCK`.
+* **Fingerprint invalidation:** Each cache entry stores a per-file fingerprint `tuple[(resolved_file, st_mtime_ns, st_size), ...]` alongside the resolved `@trusted_markup` method tuple and `findings`. Any added, removed, or modified `.html` file invalidates the entry automatically.
+* **Strict mode support:** When `strict=True`, cached findings raise `AsciiDoctypeSecurityError` immediately without re-reading the filesystem.
+* **Manual clearing:** Use `asciidoctype.clear_caches()` to flush both the audit cache and loader cache.
 
 == [[template-resolution-pipeline]]3. Template Resolution Pipeline
 
 Template lookup follows a strict precedence order at every `render()` call:
 
 ....
-Registered plugin dirs   →  Caller search_paths   →  core_templates/<fmt>/
-(global plugins)            (user / theme overrides) (bundled fallback)
+Caller search_paths  →  plugin_search_paths  →  core_templates/<fmt>/ [→ html5/]
+(user / theme)          (plugin fallbacks)       (bundled fallback)
 ....
 
 When an `AsciiDoctypeRenderer` is initialized, it builds an ordered search path list:
 
-1. **Registered plugin directories:** Any directories registered globally via `AsciiDoctypeRenderer.register_template_directory(path)`, in order of registration.
-2. **Caller search paths:** Any directories supplied via `search_paths` in the constructor or functional `render()` call, in caller-specified order.
-3. **Core fallback templates:** The library's bundled templates for the target format (`core_templates/<target_format>/`).
+1. **Caller search paths:** Any directories supplied via `search_paths` in the constructor or functional `render()` call, in caller-specified order.
+2. **Plugin search paths:** Any directories supplied via `plugin_search_paths`, in caller-specified order.
+3. **Core fallback templates:** `core_templates/xhtml/` followed by `core_templates/html5/` when `target_format="xhtml"`, or `core_templates/html5/` when `target_format="html5"`.
 
 All directory paths are resolved and deduplicated preserving their first occurrence.
 
 The lookup algorithm at render time:
 
-1. Compute candidate template names based on `node["name"]`, `node.get("type")`, and `node.get("variant")` (e.g. polymorphic dispatch for `image_block.html` vs `image_inline.html`, or `footnote_ref.html` vs `footnote.html`).
-2. Check `self._template_cache` for a memoized `PageTemplate` instance.
+1. Compute candidate template names based on `isinstance(node, InlineImage)`, `node.name`, `node.variant`, and `node.kind` (e.g. `image_inline.html` → `image.html`, `footnote.html` → `ref.html`, `floatingTitle.html` → `heading.html`, `source.html` → `listing.html`, or `<kind>.html` → `extension.html` for `ExtensionBlock`).
+2. Check `self._template_cache` (under `self._template_cache_lock`) for a memoized `PageTemplate` instance.
 3. If not cached, query Chameleon's `PageTemplateLoader` across the resolved search paths in order:
-   `Registered plugin dirs  →  Caller search_paths  →  core_templates/<fmt>/`
+   `Caller search_paths  →  plugin_search_paths  →  core_templates/<fmt>/`
 4. The first matching template file found in the path hierarchy is returned and compiled.
-5. If no candidate match is found anywhere across the paths, `fallback_container.html` is used instead (or `AsciiDoctypeRenderingError` is raised under `strict=True`).
-6. The resolved template is executed with `(node=node, renderer=self, ctx=ctx)`.
+5. If no candidate match is found anywhere across the paths, `fallback_container.html` is used instead (or `AsciiDoctypeRenderingError` is raised under `strict_nodes=True`).
+6. The resolved template is executed with `(node=effective_node, renderer=self, ctx=ctx)`.
 
-This multi-tiered hierarchy allows reusable plugins to provide custom components or themes, callers to override specific templates for a given project, and missing templates to fall back seamlessly to the bundled core.
+This multi-tiered hierarchy allows callers to override specific templates for a given project, plugins to provide custom component templates, and missing templates to fall back seamlessly to the bundled core.
 
 === 3.1 Template Variables Available in Every Template
 
@@ -198,40 +196,22 @@ This multi-tiered hierarchy allows reusable plugins to provide custom components
 |Variable |Type |Description
 
 |`node`
-|`dict`
-|The current ASG node dictionary being rendered. Shape varies by node type
+|`asciidoctrine.Node`
+|The current typed ASG `Node` instance being rendered. Shape varies by node type
 (see <<asg-node-schemas>>).
 
 |`renderer`
 |`AsciiDoctypeRenderer`
 |The renderer instance. Used to call `renderer.render(child, ctx)` for
-recursive child rendering.
+recursive child rendering, `renderer.render_math(...)`, `renderer.highlight_code(...)`,
+and `renderer.get_derived_views(node, ctx)`.
 
 |`ctx`
-|`dict`
-|Caller-supplied rendering context dictionary (e.g. site settings, base URL).
-Templates may read from it but must not mutate it. The renderer automatically
-ensures `static_url_prefix` is present in `ctx` (defaulting to `"/"` or the
-renderer's configured `static_url_prefix`), injected via
-`ctx.setdefault("static_url_prefix", self.static_url_prefix)`.
+|`dict[str, Any]`
+|Caller-supplied rendering context dictionary (e.g. site settings, base URL,
+`static_url_prefix` if needed by a custom theme). Templates may read from it
+via `ctx.get(...)` but must not mutate it.
 |===
-
-==== Static URL Prefix Configuration (`static_url_prefix`)
-
-Templates frequently need to resolve references to static assets (stylesheets, scripts, images, icons). Rather than hardcoding fixed paths or domain roots, templates reference `ctx['static_url_prefix']` or `${ctx.static_url_prefix}`:
-
-[source,xml]
-----
-<link rel="stylesheet"
-      tal:attributes="href string:${ctx.static_url_prefix}css/asciidoctor.css" />
-<img tal:attributes="src string:${ctx.static_url_prefix}${node.target}" />
-----
-
-`static_url_prefix` can be configured and overridden at three levels:
-
-1. **Renderer default:** Configured on `AsciiDoctypeRenderer(static_url_prefix="/static/")` (defaults to `"/"`).
-2. **Top-level render shortcut:** Passed to `asciidoctype.render(node, static_url_prefix="/static/")`.
-3. **Per-render call override:** Passed in the `context` dictionary to `renderer.render(node, context={"static_url_prefix": "/custom/"})`. Because context injection uses `ctx.setdefault("static_url_prefix", self.static_url_prefix)`, an explicit key in `context` takes precedence over the renderer-level default.
 
 === 3.2 Recursive Child Rendering in Templates
 
@@ -241,7 +221,7 @@ from HTML-escaping the returned markup string:
 
 [source,xml]
 ----
-<tal:block tal:repeat="inline node.get('inlines', [])"
+<tal:block tal:repeat="inline node.inlines"
            tal:replace="structure renderer.render(inline, ctx)" />
 ----
 
@@ -270,9 +250,10 @@ Target: EPUB 2/3 readers, Kindle, strict XML parsers.
 
 == [[asg-node-schemas]]5. ASG Node Schemas and Template Coverage
 
-All nodes are Python dicts produced by AsciiDoctrine's `to_dict()` method.
-AsciiDoctype receives them as plain dictionaries — it has no knowledge of any
-class hierarchy.
+All nodes are typed `asciidoctrine.Node` instances (`Document`, `Section`,
+`Paragraph`, `Table`, `Span`, `Text`, etc.) produced by `asciidoctrine.parse()`
+or `parse_file()`. AsciiDoctype consumes their typed attributes and helper
+properties directly (passing raw dicts raises `TypeError`).
 
 === 5.1 Block-Level Nodes
 
@@ -280,7 +261,7 @@ class hierarchy.
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"document"`
@@ -291,15 +272,23 @@ class hierarchy.
 |Fixed.
 
 |`header`
-|`dict`
-|Contains `"title"` (string). May be empty.
+|`Header \| None`
+|Contains `.title` (`Title \| None`) and header metadata.
+
+|`document_title`
+|`str \| None`
+|Resolved document title text property.
 
 |`blocks`
-|`List[dict]`
+|`list[BlockNode]`
 |Top-level block children (sections, paragraphs, …).
 
+|`footnotes`
+|`list[FootnoteEntry]`
+|Resolved document footnote catalog entries (`index`, `id`, `inlines`, `text`).
+
 |`attributes`
-|`dict`
+|`dict[str, Any]`
 |Document-level attribute entries.
 |===
 
@@ -315,7 +304,7 @@ XHTML output: As above plus XML declaration, DOCTYPE, and namespace.
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"section"`
@@ -330,16 +319,16 @@ XHTML output: As above plus XML declaration, DOCTYPE, and namespace.
 |Nesting depth starting at 1. Level 1 → `<h2>`, level 2 → `<h3>`, etc.
 
 |`title`
-|`List[dict]`
-|Inline nodes forming the heading text.
+|`Title \| None`
+|Title node whose `.inlines` form the heading text.
 
 |`blocks`
-|`List[dict]`
+|`list[BlockNode]`
 |Child blocks within this section.
 
-|`attributes`
-|`dict`
-|Optional `id`, `role`, etc.
+|`id` / `attributes`
+|`str \| None` / `dict[str, Any]`
+|Element `id`, `role`, and block attributes.
 |===
 
 Template: `section.html` +
@@ -354,7 +343,7 @@ Output: `<section class="adoc-section level-{N}" id="…">` wrapping an
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"paragraph"`
@@ -365,12 +354,12 @@ Output: `<section class="adoc-section level-{N}" id="…">` wrapping an
 |Fixed.
 
 |`inlines`
-|`List[dict]`
+|`list[InlineNode]`
 |Inline content nodes.
 
-|`attributes`
-|`dict`
-|Optional `id`, `role`.
+|`id` / `role` / `attributes`
+|`str \| None` / `str \| None` / `dict[str, Any]`
+|Optional `id`, `role`, and block attributes.
 |===
 
 Template: `paragraph.html` +
@@ -384,7 +373,7 @@ Output: `<p id="…" class="…">…inline content…</p>`
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"listing"`
@@ -403,16 +392,20 @@ Output: `<p id="…" class="…">…inline content…</p>`
 |The opening delimiter string (e.g. `"----"`).
 
 |`inlines`
-|`List[dict]`
+|`list[InlineNode]`
 |Source code content inline text nodes and callouts.
 
-|`title`
-|`List[dict]`
-|Optional caption inline nodes.
+|`stripped_code` / `language`
+|`str \| None`
+|Stripped source text and resolved syntax language.
 
-|`attributes`
-|`dict`
-|Optional `id`, `language`.
+|`title`
+|`Title \| None`
+|Optional caption `Title` node.
+
+|`id` / `role` / `attributes`
+|`str \| None` / `str \| None` / `dict[str, Any]`
+|Optional `id`, `role`, `language`, and block attributes.
 |===
 
 Template: `listing.html` +
@@ -427,7 +420,7 @@ then `<pre class="highlight {lang}"><code class="language-{lang}">…</code></pr
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"list"`
@@ -442,8 +435,8 @@ then `<pre class="highlight {lang}"><code class="language-{lang}">…</code></pr
 |Original source marker (`*`, `.`, `-`, …).
 
 |`items`
-|`List[dict]`
-|`listItem` node dicts.
+|`list[ListItem]`
+|`ListItem` child nodes.
 |===
 
 Template: `list.html` +
@@ -457,18 +450,18 @@ Output: `<ul>` or `<ol>` depending on `variant`, wrapping `<li>` items.
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"listItem"`
 |Fixed.
 
 |`principal`
-|`List[dict]`
+|`list[InlineNode]`
 |Primary inline content.
 
 |`blocks`
-|`List[dict]`
+|`list[BlockNode]`
 |Nested continuation blocks.
 |===
 
@@ -483,7 +476,7 @@ Output: `<li>` containing principal inlines and optional continuation blocks.
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"admonition"`
@@ -494,12 +487,12 @@ Output: `<li>` containing principal inlines and optional continuation blocks.
 |Admonition label.
 
 |`blocks`
-|`List[dict]`
+|`list[BlockNode]`
 |Body blocks.
 
 |`title`
-|`List[dict]`
-|Optional title inlines.
+|`Title \| None`
+|Optional title node.
 |===
 
 Template: `admonition.html` +
@@ -513,27 +506,27 @@ Output: `<div class="admonitionblock {variant}">` containing optional title and 
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"table"`
 |Fixed.
 
-|`rows`
-|`List[dict]`
-|Row block dictionaries containing `cells` list of cell dictionaries (`colspan`, `rowspan`, `blocks`/`inlines`).
+|`rows` / `partition_rows()`
+|`list[TableRow]` / `TableSections`
+|`TableSections(header, body, footer)` partitions rows into `<thead>`, `<tbody>`, and `<tfoot>` `TableRow` lists containing `TableCell` items (`colspan`, `rowspan`, `halign`, `valign`, `role`, `blocks`).
 
-|`header_rows`
-|`List[dict]`
-|Optional explicit header row block dictionaries (or derived from `options="header"`).
+|`columns`
+|`list[ColumnSpec]`
+|Parsed column width/alignment descriptors used by `renderer.extract_col_widths(node)`.
 
-|`attributes`
-|`dict`
+|`id` / `role` / `attributes`
+|`str \| None` / `str \| None` / `dict[str, Any]`
 |Optional `id`, `cols`, `options`, `role`.
 |===
 
 Template: `table.html` +
-Output: `<table>` containing optional `<caption>`, `<thead>`, `<tbody>`, `<tr>`, `<th>`, and `<td>` elements.
+Output: `<table>` containing optional `<caption>`, `<colgroup>`, `<thead>`, `<tbody>`, `<tfoot>`, `<tr>`, `<th>`, and `<td>` elements.
 
 **Coverage status:** ✅ Implemented
 
@@ -726,7 +719,7 @@ Output: `<div style="break-after: page;"></div>` for paged media.
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"text"`
@@ -738,12 +731,11 @@ Output: `<div style="break-after: page;"></div>` for paged media.
 
 |`value`
 |`str`
-|Raw text content. Emitted verbatim (no HTML escaping performed by the template
-itself — escaping is handled upstream by AsciiDoctrine).
+|Raw text content. Escaped by Chameleon unless explicitly trusted upstream.
 |===
 
 Template: `text.html` +
-Output: The bare string `node['value']`. No wrapping element.
+Output: `node.value`. No wrapping element.
 
 **Coverage status:** ✅ Implemented
 
@@ -753,7 +745,7 @@ Output: The bare string `node['value']`. No wrapping element.
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"span"`
@@ -772,17 +764,17 @@ Output: The bare string `node['value']`. No wrapping element.
 |Passed through; informational for downstream consumers.
 
 |`inlines`
-|`List[dict]`
+|`list[InlineNode]`
 |Child inline nodes.
 
-|`attributes`
-|`dict`
+|`role` / `attributes`
+|`str \| None` / `dict[str, Any]`
 |Optional `role` (applied as CSS class).
 |===
 
 Template: `span.html` +
 Output: `<strong>`, `<em>`, `<code>`, `<mark>`, or `<span>` depending on
-`variant`, with optional `class` from `attributes.role`.
+`variant`, with optional `class` from `node.role`.
 
 **Coverage status:** ✅ Implemented (strong, emphasis, code, mark, default)
 
@@ -792,7 +784,7 @@ Output: `<strong>`, `<em>`, `<code>`, `<mark>`, or `<span>` depending on
 
 [cols="1,1,3",options="header"]
 |===
-|Key |Type |Notes
+|Attribute / Property |Type |Notes
 
 |`name`
 |`"ref"`
@@ -807,16 +799,34 @@ Output: `<strong>`, `<em>`, `<code>`, `<mark>`, or `<span>` depending on
 |URL or anchor id.
 
 |`inlines`
-|`List[dict]`
+|`list[InlineNode]`
 |Link text inline nodes.
 
-|`attributes`
-|`dict`
+|`role` / `attributes`
+|`str \| None` / `dict[str, Any]`
 |Optional `role`, `window`, etc.
 |===
 
 Template: `ref.html` +
 Output: `<a href="..." class="...">` inline link element.
+
+**Coverage status:** ✅ Implemented
+
+---
+
+==== `icon`
+
+Template: `icon.html` +
+Output: `<span class="icon ..."><i class="fa fa-..."></i></span>` inline icon element.
+
+**Coverage status:** ✅ Implemented
+
+---
+
+==== `title`
+
+Template: `title.html` +
+Output: Inline content of a `Title` node.
 
 **Coverage status:** ✅ Implemented
 
@@ -929,6 +939,7 @@ asciidoctype/
 │           │   ├── fallback_container.html
 │           │   ├── floatingTitle.html
 │           │   ├── footnote.html
+│           │   ├── icon.html
 │           │   ├── image.html
 │           │   ├── image_inline.html
 │           │   ├── kbd.html
@@ -953,48 +964,12 @@ asciidoctype/
 │           │   ├── title.html
 │           │   ├── verse.html
 │           │   └── video.html
-│           └── xhtml/               # XHTML 1.0 Strict pipeline templates
-
-│               ├── admonition.html
-│               ├── audio.html
+│           └── xhtml/               # XHTML 1.0 Strict overrides (falls back to html5/)
 │               ├── break.html
-│               ├── button.html
-│               ├── callout.html
-│               ├── calloutList.html
-│               ├── calloutListItem.html
-│               ├── collapsible.html
-│               ├── descriptionList.html
-│               ├── descriptionListItem.html
-│               ├── descriptionListTerm.html
 │               ├── document.html
-│               ├── example.html
-│               ├── fallback_container.html
-│               ├── floatingTitle.html
-│               ├── footnote.html
 │               ├── image.html
 │               ├── image_inline.html
-│               ├── kbd.html
-│               ├── list.html
-│               ├── listItem.html
-│               ├── listing.html
-│               ├── literal.html
-│               ├── menu.html
-│               ├── open.html
-│               ├── page_break.html
-│               ├── paragraph.html
-│               ├── passthrough.html
-│               ├── quote.html
-│               ├── ref.html
-│               ├── section.html
-│               ├── sidebar.html
-│               ├── span.html
-│               ├── stem.html
-│               ├── table.html
-│               ├── text.html
-│               ├── thematic_break.html
-│               ├── title.html
-│               ├── verse.html
-│               └── video.html
+│               └── thematic_break.html
 
 ├── tests/
 │   ├── conftest.py
@@ -1033,51 +1008,53 @@ asciidoctype/
 
 == 7. Design Constraints
 
-* **No file I/O in production code.** AsciiDoctype only reads template files;
-  it never writes anything to disk.
-* **No state mutation.** The `ctx` dict and `node` dicts passed to `render()`
-  are treated as read-only.
+* **No file I/O in production code.** AsciiDoctype only reads template files
+  (except explicit `render_file()` entry point); it never writes anything to disk.
+* **No state mutation.** The `ctx` dict and `Node` trees passed to `render()`
+  are treated as read-only (non-strict URI sanitization shallow-copies the node).
 * **O(N) rendering complexity.** Cost scales linearly with the number of nodes
   in the document tree.
 * **No styling.** AsciiDoctype emits clean semantic markup. CSS, fonts, and
   design tokens are downstream concerns.
-* **Dual template rule.** Every supported node type requires **two** template
-  files: one in `core_templates/html5/` and one in `core_templates/xhtml/`.
-  A single-pipeline implementation is not acceptable.
-* **Python-style attribute access in templates.** Chameleon template variables
-  bound to plain Python dicts must use Python expression syntax
-  (`node.get('attributes', {}).get('id')`), not TAL path syntax
-  (`node/attributes/id`) which fails on plain dicts. TAL path syntax _does_
-  work on Chameleon-provided objects that support attribute traversal — for
-  example, `repeat/item/index` is valid because `repeat` is Chameleon's own
-  `RepeatDict`, not a plain `dict`. The rule applies specifically to `node`,
-  `ctx`, and any other plain-dict variable passed into the template namespace.
+* **Layered HTML5/XHTML template rule.** Every supported node type has a base
+  template in `core_templates/html5/`; `core_templates/xhtml/` overrides only
+  the templates where XHTML 1.0 Strict output differs (`break.html`,
+  `document.html`, `image.html`, `image_inline.html`, `thematic_break.html`),
+  falling back to `core_templates/html5/` for all others.
+* **Typed Node attribute access in templates.** Templates access typed
+  `asciidoctrine.Node` properties directly (`node.id`, `node.role`,
+  `node.blocks`, `node.inlines`, `node.attributes.get(...)`,
+  `node.partition_rows()`), and use Python expression syntax (`ctx.get(...)`)
+  for `ctx`. TAL path syntax (`repeat/item/index`) works on Chameleon's own
+  `RepeatDict`.
 * **`structure` keyword for child rendering.** Child node output inside
-  templates must use the `structure` modifier to prevent HTML-escaping of
-  the returned markup string.
+  templates must use the `structure` modifier (and pass `lint_template_source`)
+  to prevent HTML-escaping of the returned markup string.
 * **No trailing newlines in inline templates.** Chameleon preserves whitespace.
   Templates for inline nodes (`text.html`, `span.html`, `ref.html`, etc.) must
   not end with a newline or contain surrounding whitespace that would corrupt
   the rendered text stream.
-* **Python 3.9+.** Uses `dict` type hints without `typing.Dict` for conciseness.
-  Must remain compatible with CPython 3.9 through current.
+* **Python 3.11+.** Uses PEP 604 `X | Y` unions and modern stdlib generics.
+  Must remain compatible with CPython 3.11 through current.
 
 == 8. Downstream Extension Points
 
 Downstream systems (Golem SSG, EPUB compilers, etc.) can extend the rendering
 pipeline without modifying AsciiDoctype:
 
-=== 8.1 Custom Templates via `search_paths` and Plugin Registration
+=== 8.1 Custom Templates via `search_paths` and `plugin_search_paths`
 
 Downstream systems can supply custom `.html` template files per-renderer via `search_paths`
-or globally via `AsciiDoctypeRenderer.register_template_directory(path)`. The templates
+or layered plugin directories via `plugin_search_paths`. The templates
 receive the same `node`, `renderer`, and `ctx` variables.
 
-=== 8.2 Custom ASG Nodes
+=== 8.2 Custom ASG Nodes & Derived Views (`ViewProvider`)
 
-A Golem plugin may inject additional node types into the ASG (e.g. a Mermaid
-diagram node named `"mermaid"`). As long as the theme provides `mermaid.html`,
-AsciiDoctype will render it without modification. No core code change required.
+A Golem plugin may inject custom `ExtensionBlock(kind="mermaid")` nodes into
+the ASG: AsciiDoctype routes to `[f"{kind}.html", "extension.html"]` without
+core changes. Plugins may also pass `view_providers` (`ViewProvider` callables
+returning `Sequence[ViewSpec] | None`) to attach derived views via
+`renderer.get_derived_views(node, ctx)`.
 
 === 8.3 CSS Classes and IDs
 
@@ -1090,4 +1067,4 @@ JavaScript-driven interactive features.
 
 The `ctx` dict flows through every recursive call. A Golem orchestrator might
 populate it with site-level settings (`base_url`, `locale`, `static_url_prefix`, navigation data)
-that templates can read to produce context-aware output.
+that custom templates can read via `ctx.get(...)` to produce context-aware output.

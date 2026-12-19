@@ -13,12 +13,17 @@ AsciiDoctype converts AsciiDoctrine semantic syntax trees (`Document` / `Node`) 
 
 [source,python]
 ----
-from asciidoctrine import parse_to_asg
-from asciidoctype import AsciiDoctypeRenderer
+from asciidoctrine import parse
+from asciidoctype import AsciiDoctypeRenderer, render_source
 
-asg = parse_to_asg("= Hello\n\nWelcome to *AsciiDoctype*.")
+doc = parse("= Hello\n\nWelcome to *AsciiDoctype*.")
 renderer = AsciiDoctypeRenderer()
-html = renderer.render(asg)
+html = renderer.render(doc)
+assert "<strong>AsciiDoctype</strong>" in html
+
+# Or use the one-shot render_source() helper:
+html2 = render_source("= Hello\n\nWelcome to *AsciiDoctype*.")
+assert "<strong>AsciiDoctype</strong>" in html2
 ----
 
 == Documentation Sections

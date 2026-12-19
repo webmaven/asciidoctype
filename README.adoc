@@ -1,9 +1,9 @@
 = AsciiDoctype
-:description: A standalone, pure-Python HTML5 and XHTML rendering library for AsciiDoctrine ASG dictionaries.
+:description: A standalone, pure-Python HTML5 and XHTML rendering library for AsciiDoctrine ASG node trees.
 
 AsciiDoctype is a **headless, pure-Python rendering library** that lowers the
 Resolved Abstract Semantic Graph (ASG) produced by
-https://github.com/asciidoctor/asciidoctrine[AsciiDoctrine] into valid,
+https://github.com/webmaven/asciidoctrine[AsciiDoctrine] into valid,
 well-formed HTML5 or strict XHTML markup.
 
 It is the designated rendering layer in the **AsciiDoctrine ecosystem** — sitting
@@ -11,11 +11,11 @@ between the semantic parser and any downstream orchestrator (Golem SSG, EPUB
 compilers, custom toolchains).
 
 image:https://img.shields.io/badge/License-Apache%202.0-blue.svg[Apache 2.0 License, link=LICENSE.adoc]
-image:https://img.shields.io/badge/python-%3E%3D3.10-green[Python 3.10+]
+image:https://img.shields.io/badge/python-%3E%3D3.11-green[Python 3.11+]
 image:https://img.shields.io/badge/chameleon-%3E%3D4.0-orange[Chameleon 4.0+]
 image:https://img.shields.io/badge/latex2mathml-%3E%3D3.77-purple[latex2mathml 3.77+]
 image:https://img.shields.io/badge/asciimath2mathml-%3E%3D0.3.0b1-teal[asciimath2mathml 0.3.0b1+]
-image:https://img.shields.io/badge/asciidoctrine-%3E%3D0.2.0a8-blue[AsciiDoctrine 0.2.0a8+]
+image:https://img.shields.io/badge/asciidoctrine-%3E%3D0.3.0a1-blue[AsciiDoctrine 0.3.0a1+]
 image:https://img.shields.io/pypi/v/asciidoctype.svg[PyPI, link=https://pypi.org/project/asciidoctype/]
 
 ....
@@ -51,7 +51,7 @@ resolves user templates first and falls back to its bundled core templates
 automatically.
 
 |*Dual-pipeline*
-|Identical ASG dictionaries render cleanly to either HTML5 (browser-native)
+|Identical ASG `Node` trees render cleanly to either HTML5 (browser-native)
 or XHTML 1.0 Strict (EPUB/Kindle-safe) with a single constructor flag.
 
 |*Bytecode speed*
@@ -88,74 +88,41 @@ pip install -e .[test]
 
 === Minimal Usage
 
-You can use the direct `render()` convenience function:
+You can pass any typed `asciidoctrine.Node` to `render()`, or parse and render raw AsciiDoc source in one call with `render_source()`:
 
 [source,python]
 ----
+from asciidoctrine import parse
 import asciidoctype
 
-# An ASG node dictionary as produced by AsciiDoctrine's to_dict()
-node = {
-    "name": "paragraph",
-    "type": "block",
-    "attributes": {},
-    "inlines": [
-        {"name": "text", "type": "string", "value": "Hello, "},
-        {
-            "name": "span",
-            "type": "inline",
-            "variant": "strong",
-            "inlines": [{"name": "text", "type": "string", "value": "world"}],
-        },
-        {"name": "text", "type": "string", "value": "!"},
-    ],
-}
+doc = parse("Hello, *world*!")
+html = asciidoctype.render(doc.blocks[0], target_format="html5")
+assert html == "<p>Hello, <strong>world</strong>!</p>"
 
-html = asciidoctype.render(node, target_format="html5")
-# → '<p>Hello, <strong>world</strong>!</p>'
+# One-shot parse + render
+full_html = asciidoctype.render_source("Hello, *world*!", target_format="html5")
+assert "<p>Hello, <strong>world</strong>!</p>" in full_html
 ----
 
 === Rendering a Complete Document
 
 [source,python]
 ----
+from asciidoctrine import parse
 from asciidoctype import AsciiDoctypeRenderer
 
 renderer = AsciiDoctypeRenderer(target_format="html5")
-
-document_node = {
-    "name": "document",
-    "type": "block",
-    "header": {"title": "My Document"},
-    "blocks": [
-        {
-            "name": "section",
-            "type": "block",
-            "level": 1,
-            "attributes": {"id": "intro"},
-            "title": [{"name": "text", "type": "string", "value": "Introduction"}],
-            "blocks": [
-                {
-                    "name": "paragraph",
-                    "type": "block",
-                    "attributes": {},
-                    "inlines": [
-                        {"name": "text", "type": "string", "value": "Welcome."}
-                    ],
-                }
-            ],
-        }
-    ],
-}
+document_node = parse("= My Document\n\n[[intro]]\n== Introduction\n\nWelcome.")
 
 html = renderer.render(document_node)
+assert "<h1>My Document</h1>" in html
+assert 'id="intro"' in html
+assert "<p>Welcome.</p>" in html
 ----
 
 === Using a Custom Theme
 
-Supply an ordered list of `Path` objects. AsciiDoctype resolves templates in
-order, falling back to its bundled templates for any file not found in the
-custom directories.
+Supply an ordered sequence of `str` or `os.PathLike[str]` paths via `search_paths` (and optional plugin fallback paths via `plugin_search_paths`). AsciiDoctype resolves user `search_paths` first, then `plugin_search_paths`, and falls back to its bundled templates for any file not found:
 
 [source,python]
 ----
@@ -168,18 +135,26 @@ renderer = AsciiDoctypeRenderer(
         Path("./my_site/overrides"),   # highest priority
         Path("./themes/my_theme"),     # secondary theme
     ],
+    plugin_search_paths=[
+        Path("./plugins/diagrams"),    # plugin fallback layer
+    ],
 )
 ----
 
 If `my_site/overrides/paragraph.html` exists it is used; otherwise
-`themes/my_theme/paragraph.html` is tried; otherwise the bundled
-`core_templates/html5/paragraph.html` is used.
+`themes/my_theme/paragraph.html`, then `plugins/diagrams/paragraph.html`, and
+finally the bundled `core_templates/html5/paragraph.html` is used.
 
 == XHTML (EPUB) Mode
 
 [source,python]
 ----
+from asciidoctype import AsciiDoctypeRenderer, render_source
+
 renderer = AsciiDoctypeRenderer(target_format="xhtml")
+xhtml = render_source("Line one +\nLine two", target_format="xhtml")
+assert 'xmlns="http://www.w3.org/1999/xhtml"' in xhtml
+assert "<br />" in xhtml
 ----
 
 XHTML mode produces:
@@ -192,43 +167,103 @@ XHTML mode produces:
 
 == API Reference
 
-=== `asciidoctype.render`
+=== `asciidoctype.render`, `render_source`, and `render_file`
 
 [source,python]
 ----
+from __future__ import annotations
+
 def render(
-    node: Dict[str, Any],
-    target_format: TargetFormat | str = "html5",
-    search_paths: Optional[Sequence[str | Path]] = None,
-    strict: bool = False,
+    node: Node,
+    *,
+    target_format: TargetFormat = "html5",
+    search_paths: Sequence[str | os.PathLike[str]] | None = None,
+    strict_security: bool = False,
+    strict_nodes: bool = False,
+    allow_passthrough: bool = True,
     validate_templates: bool = True,
     max_depth: int = 500,
-    highlighter: Optional[HighlighterCallable] = None,
-    context: Optional[Dict[str, Any]] = None,
+    highlighter: HighlighterCallable | None = None,
+    context: dict[str, Any] | None = None,
+    plugin_search_paths: Sequence[str | os.PathLike[str]] | None = None,
+    view_providers: Sequence[ViewProvider] | None = None,
+) -> str: ...
+
+def render_source(
+    source: str,
+    *,
+    base_dir: str | os.PathLike[str] | None = None,
+    preprocess_directives: bool = True,
+    strict: bool = True,
+    loader: FileProvider | None = None,
+    catalog: WorkspaceCatalog | None = None,
+    current_file_id: str = "root",
+    macro_handlers: Mapping[str, MacroHandler] | None = None,
+    target_format: TargetFormat = "html5",
+    search_paths: Sequence[str | os.PathLike[str]] | None = None,
+    strict_security: bool = False,
+    strict_nodes: bool = False,
+    allow_passthrough: bool = True,
+    validate_templates: bool = True,
+    max_depth: int = 500,
+    highlighter: HighlighterCallable | None = None,
+    context: dict[str, Any] | None = None,
+    plugin_search_paths: Sequence[str | os.PathLike[str]] | None = None,
+    view_providers: Sequence[ViewProvider] | None = None,
+) -> str: ...
+
+def render_file(
+    path: str | os.PathLike[str],
+    *,
+    base_dir: str | os.PathLike[str] | None = None,
+    preprocess_directives: bool = True,
+    strict: bool = True,
+    loader: FileProvider | None = None,
+    catalog: WorkspaceCatalog | None = None,
+    current_file_id: str | None = None,
+    macro_handlers: Mapping[str, MacroHandler] | None = None,
+    target_format: TargetFormat = "html5",
+    search_paths: Sequence[str | os.PathLike[str]] | None = None,
+    strict_security: bool = False,
+    strict_nodes: bool = False,
+    allow_passthrough: bool = True,
+    validate_templates: bool = True,
+    max_depth: int = 500,
+    highlighter: HighlighterCallable | None = None,
+    context: dict[str, Any] | None = None,
+    plugin_search_paths: Sequence[str | os.PathLike[str]] | None = None,
+    view_providers: Sequence[ViewProvider] | None = None,
 ) -> str: ...
 ----
 
-Convenience shortcut that instantiates an `AsciiDoctypeRenderer` and renders an ASG node in a single call.
+`render()` instantiates an `AsciiDoctypeRenderer` and renders an `asciidoctrine.Node` in a single call. `render_source()` and `render_file()` parse AsciiDoc text or `.adoc` files via `asciidoctrine.parse()` / `parse_file()` and render the resulting `Document`.
 
 === `AsciiDoctypeRenderer`
 
 [source,python]
 ----
+from __future__ import annotations
+
 class AsciiDoctypeRenderer:
     def __init__(
         self,
-        target_format: TargetFormat | str = "html5",
-        search_paths: Optional[Sequence[str | Path]] = None,
-        strict: bool = False,
+        *,
+        target_format: TargetFormat = "html5",
+        search_paths: Sequence[str | os.PathLike[str]] | None = None,
+        strict_security: bool = False,
+        strict_nodes: bool = False,
+        allow_passthrough: bool = True,
         validate_templates: bool = True,
         max_depth: int = 500,
-        highlighter: Optional[HighlighterCallable] = None,
+        highlighter: HighlighterCallable | None = None,
+        plugin_search_paths: Sequence[str | os.PathLike[str]] | None = None,
+        view_providers: Sequence[ViewProvider] | None = None,
     ) -> None: ...
 
     def render(
         self,
-        node: Dict[str, Any],
-        context: Optional[Dict[str, Any]] = None,
+        node: Node,
+        context: dict[str, Any] | None = None,
     ) -> str: ...
 ----
 
@@ -236,47 +271,113 @@ class AsciiDoctypeRenderer:
   `"html5"` (default) or `"xhtml"`. Raises `ValueError` for any other value.
 
 `search_paths`::
-  Ordered sequence of directory paths (`str` or `pathlib.Path`) for custom template overrides.
-  The bundled core templates are always appended last as the final fallback.
+  Ordered sequence of directory paths (`str` or `os.PathLike[str]`) for custom template overrides.
+  Takes precedence over `plugin_search_paths`; bundled core templates are always appended last.
 
-`strict`::
-  `bool` (default `False`). When `True`, enforces fail-fast validation: rejects
-  unrecognized node types, disallowed URI schemes (`javascript:`, etc.), and
-  template security audit warnings.
+`plugin_search_paths`::
+  Ordered sequence of directory paths (`str` or `os.PathLike[str]`) contributed by downstream plugins, resolved after `search_paths` and before bundled core templates.
+
+`strict_security`::
+  `bool` (default `False`). When `True`, rejects template security audit findings (`AsciiDoctypeSecurityError`), dangerous URI schemes (`javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml`, `data:application/xhtml+xml`), unsafe template names, and raw passthrough when `allow_passthrough=False`.
+
+`strict_nodes`::
+  `bool` (default `False`). When `True`, unknown ASG node types without a matching template raise `AsciiDoctypeRenderingError` instead of falling back to `fallback_container.html`.
+
+`allow_passthrough`::
+  `bool` (default `True`). When `False`, `render_passthrough()` HTML-escapes passthrough markup (or raises `AsciiDoctypeSecurityError` when `strict_security=True`).
 
 `validate_templates`::
-  `bool` (default `True`). Audits custom search paths on initialization using
-  `asciidoctype.linter` to detect insecure template directives (`structure`).
+  `bool` (default `True`). Audits custom `search_paths` and `plugin_search_paths` on initialization using `audit_search_paths()` to detect syntax errors and unsafe `structure` directives.
 
 `max_depth`::
-  `int` (default `500`). Maximum recursion depth protection against circular or
-  maliciously deep ASG trees.
+  `int` (default `500`). Maximum recursion depth protection against circular or maliciously deep ASG trees.
 
 `highlighter`::
-  `HighlighterCallable` (`Callable[[str, str], Optional[str]]`, default `None`). Optional
-  server-side syntax highlighting callable receiving `(code, language)` (e.g. Pygments).
+  `HighlighterCallable` (`pass:[Callable[[str, str], str | None]]`, default `None`). Optional server-side syntax highlighting callable receiving `(code, language)` (e.g. Pygments).
+
+`view_providers`::
+  `Sequence[ViewProvider] | None` (default `None`). Callables producing derived block views via `renderer.get_derived_views(node, ctx)`.
 
 `render(node, context=None)`::
-  Recursively renders an ASG node dictionary and returns a markup string.
-  Raises `TypeError` if `node` is not a dict with a `"name"` key.
-  Raises `AsciiDoctypeRenderingError` if template execution fails.
+  Recursively renders a typed `asciidoctrine.Node` and returns a markup string.
+  Raises `TypeError` if `node` is not an `asciidoctrine.Node`.
+  Raises `AsciiDoctypeRenderingError` if template execution fails (or for unknown nodes under `strict_nodes=True`).
+  Raises `AsciiDoctypeSecurityError` if security checks fail under `strict_security=True`.
 
+=== Derived Views (`ViewSpec` and `ViewProvider`)
 
-=== `AsciiDoctypeRenderingError`
-
-Raised when a Chameleon template fails during rendering. The message includes
-the node name, target pipeline, and the underlying error for quick diagnosis.
+`ViewProvider` is `pass:[Callable[[Node, Mapping[str, Any]], Sequence[ViewSpec] | None]]`. Each frozen slotted `ViewSpec` dataclass carries `id: str`, `label: str`, `content: str`, `language: str = ""`, and `content_type: Literal["html", "text", "code"] = "text"`:
 
 [source,python]
 ----
-from asciidoctype import AsciiDoctypeRenderingError
+from asciidoctrine import parse
+from asciidoctype import AsciiDoctypeRenderer, ViewSpec
+
+def ast_view(node, ctx):
+    return [ViewSpec(id="plain", label="Plain", content=node.plain_text)]
+
+renderer = AsciiDoctypeRenderer(view_providers=[ast_view])
+doc = parse("Hello *world*")
+views = renderer.get_derived_views(doc.blocks[0])
+assert views[0].id == "plain" and views[0].content_type == "text"
+----
+
+=== Cache Management (`clear_caches`)
+
+`clear_caches()` flushes both the shared compiled `PageTemplateLoader` cache and the template security audit cache:
+
+[source,python]
+----
+from asciidoctype import clear_caches
+
+clear_caches()
+----
+
+=== Exceptions and Security Warnings
+
+All AsciiDoctype exceptions inherit from `AsciiDoctypeError(asciidoctrine.AsciiDocError)`:
+
+* `AsciiDoctypeRenderingError` — raised on template lookup/execution failures or unknown nodes when `strict_nodes=True`. Carries `message`, `node`, and `span` (`SourceSpan | None`).
+* `AsciiDoctypeSecurityError` — raised when `strict_security=True` detects unsafe `structure` directives, dangerous URI schemes, invalid template names, or disallowed passthroughs. Carries `message`, `node`, `span`, `findings`, and `uri`.
+* `AsciiDoctypeSecurityWarning(UserWarning)` — emitted during non-strict template auditing when suspicious `structure` directives are found.
+
+[source,python]
+----
+from asciidoctrine.nodes import BlockNode
+from asciidoctype import AsciiDoctypeRenderer, AsciiDoctypeRenderingError
+
+renderer = AsciiDoctypeRenderer(target_format="html5", strict_nodes=True)
+bad_node = BlockNode()
+bad_node.name = "unknown_custom"
 
 try:
     html = renderer.render(bad_node)
 except AsciiDoctypeRenderingError as e:
-    print(e)
-    # Critical rendering failure processing structural node entity: 'listing'
-    # Target Specification Pipeline: [html5]. Base Error: ...
+    assert "Strict node violation" in str(e)
+    # Failed template execution errors format as:
+    # Failed to render <NodeType> at <file>:<line>:<col> (format='html5'): <err>
+----
+
+=== Template Linting, Auditing, and `@trusted_markup`
+
+`asciidoctype` exports `@trusted_markup`, `TemplateFinding`, `lint_template_source()`, `lint_template_file()`, `lint_template_directory()`, `audit_template()`, `audit_template_directory()`, and `audit_search_paths()` for static security analysis of Chameleon ZPT templates:
+
+[source,python]
+----
+from asciidoctype import (
+    AsciiDoctypeRenderer,
+    lint_template_source,
+    trusted_markup,
+)
+
+class CustomRenderer(AsciiDoctypeRenderer):
+    @trusted_markup
+    def render_badge(self, label: str) -> str:
+        return f'<span class="badge">{label}</span>'
+
+safe_tpl = '<p tal:replace="structure renderer.render_badge(\'ok\')"></p>'
+findings = lint_template_source(safe_tpl, renderer_cls=CustomRenderer)
+assert findings == []
 ----
 
 == Project Links
