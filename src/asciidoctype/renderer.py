@@ -23,20 +23,47 @@ from typing import Any, Literal
 
 from asciidoctrine import (
     FileProvider,
-    InlineImage,
     MacroHandler,
-    Node,
-    SourceSpan,
     WorkspaceCatalog,
     parse,
     parse_file,
 )
 from asciidoctrine.columns import parse_cols
 from asciidoctrine.nodes import (
+    Admonition,
+    AttributeEntry,
+    Audio,
+    Author,
+    Button,
     Callout,
+    CalloutListItem,
+    Comment,
+    DescriptionListTerm,
+    ExtensionBlock,
+    Icon,
+    Image,
+    IndexTerm,
+    InlineImage,
+    InlinePassthrough,
+    InlineStem,
+    Kbd,
+    List,
+    Listing,
+    Node,
+    Paragraph,
+    Passthrough,
+    Ref,
+    Revision,
+    SourceSpan,
+    Span,
+    Stem,
     Table,
     Text,
+    Title,
+    Toc,
+    Video,
 )
+from asciidoctrine.nodes import Literal as AdocLiteral
 from chameleon import PageTemplate, PageTemplateLoader
 
 from .exceptions import AsciiDoctypeRenderingError, AsciiDoctypeSecurityError
@@ -121,7 +148,7 @@ def _format_render_error(
     err: Exception,
 ) -> str:
     node_type = type(node).__name__
-    node_name = getattr(node, "name", "")
+    node_name = node.name
     node_label = (
         f"{node_type} ({node_name})"
         if node_name and node_name.lower() != node_type.lower()
@@ -137,6 +164,73 @@ def _format_render_error(
     else:
         loc_part = ""
     return f"Failed to render {node_label}{loc_part} (format={target_format!r}): {err!s}"
+
+
+def _get_inlines(node: Node) -> list[Node] | None:
+    if isinstance(
+        node,
+        (
+            Author,
+            DescriptionListTerm,
+            ExtensionBlock,
+            IndexTerm,
+            InlinePassthrough,
+            Listing,
+            AdocLiteral,
+            Paragraph,
+            Passthrough,
+            Ref,
+            Revision,
+            Span,
+            Stem,
+            Title,
+        ),
+    ):
+        return node.inlines
+    raw_inlines = vars(node).get("inlines")
+    if isinstance(raw_inlines, list):
+        return [item for item in raw_inlines if isinstance(item, Node)]
+    return None
+
+
+def _has_declared_attr(node: Node, attr_name: str) -> bool:
+    return attr_name in vars(node) or hasattr(type(node), attr_name)
+
+
+def _extract_passthrough_content(node: Node) -> tuple[list[Node], str]:
+    inlines = _get_inlines(node) or []
+    if isinstance(
+        node,
+        (AttributeEntry, Button, Comment, InlinePassthrough, InlineStem, Revision, Text),
+    ):
+        return inlines, node.value
+    if isinstance(node, (Callout, CalloutListItem, Kbd)):
+        return inlines, str(node.value)
+    if "value" in vars(node):
+        raw_value = vars(node)["value"]
+        return inlines, str(raw_value) if raw_value is not None else ""
+    return inlines, ""
+
+
+def _check_uri_attr(
+    orig_node: Node,
+    effective_node: Node,
+    attr_name: str,
+    attr_val: object,
+    *,
+    strict_security: bool,
+) -> Node:
+    if isinstance(attr_val, str) and _is_dangerous_uri(attr_val):
+        if strict_security:
+            raise AsciiDoctypeSecurityError(
+                f"Strict security violation: dangerous URI scheme detected: '{attr_val}'",
+                node=orig_node,
+                uri=attr_val,
+            )
+        if effective_node is orig_node:
+            effective_node = copy.copy(orig_node)
+        setattr(effective_node, attr_name, "")
+    return effective_node
 
 
 _PRE_CODE_RE = re.compile(r"(<pre\b[^>]*><code\b[^>]*>)(.*?)(</code></pre>)", re.DOTALL)
@@ -334,33 +428,24 @@ class AsciiDoctypeRenderer:
     @trusted_markup
     def render_passthrough(self, node: Node, ctx: dict[str, Any] | None = None) -> str:
         """Emit raw passthrough content, or escape/reject when ``allow_passthrough=False``."""
-        if not self.allow_passthrough:
-            if self.strict_security:
-                raise AsciiDoctypeSecurityError(
-                    "Strict security violation: raw passthrough markup is disallowed.",
-                    node=node,
-                )
-            inlines = getattr(node, "inlines", None)
-            if inlines:
-                parts: list[str] = []
-                for inline in inlines:
-                    if isinstance(inline, Text):
-                        parts.append(html.escape(inline.value))
-                    else:
-                        parts.append(self.render(inline, ctx))
-                return "".join(parts)
-            return html.escape(str(getattr(node, "value", "")))
+        if not self.allow_passthrough and self.strict_security:
+            raise AsciiDoctypeSecurityError(
+                "Strict security violation: raw passthrough markup is disallowed.",
+                node=node,
+            )
 
-        inlines = getattr(node, "inlines", None)
+        inlines, raw_value = _extract_passthrough_content(node)
         if inlines:
-            parts = []
+            parts: list[str] = []
             for inline in inlines:
                 if isinstance(inline, Text):
-                    parts.append(inline.value)
+                    parts.append(
+                        inline.value if self.allow_passthrough else html.escape(inline.value)
+                    )
                 else:
                     parts.append(self.render(inline, ctx))
             return "".join(parts)
-        return str(getattr(node, "value", ""))
+        return raw_value if self.allow_passthrough else html.escape(raw_value)
 
     def extract_col_widths(self, node: Table) -> list[str]:
         """Extract and calculate proportional column widths from table columns or cols attribute.
@@ -412,9 +497,9 @@ class AsciiDoctypeRenderer:
         if self.highlighter is None:
             return None
 
-        inlines = getattr(node, "inlines", None)
+        inlines = _get_inlines(node)
         callouts_by_line: dict[int, list[str]] = {}
-        if isinstance(inlines, list) and any(isinstance(i, Callout) for i in inlines):
+        if inlines is not None and any(isinstance(i, Callout) for i in inlines):
             parts: list[str] = []
             for inline in inlines:
                 if isinstance(inline, Callout):
@@ -423,19 +508,20 @@ class AsciiDoctypeRenderer:
                     callouts_by_line.setdefault(line_idx, []).append(num)
                 else:
                     parts.append(inline.plain_text)
-            stripped = getattr(node, "stripped_code", None)
-            code = stripped if isinstance(stripped, str) else "".join(parts)
-        else:
-            stripped = getattr(node, "stripped_code", None)
-            code = stripped if isinstance(stripped, str) else node.plain_text
-            raw_callouts = getattr(node, "callouts", None)
-            if isinstance(raw_callouts, dict) and raw_callouts:
+            code = (
+                node.stripped_code if isinstance(node, (Listing, AdocLiteral)) else "".join(parts)
+            )
+        elif isinstance(node, (Listing, AdocLiteral)):
+            code = node.stripped_code
+            if node.callouts:
                 callouts_by_line = {
-                    line_num - 1: [str(n) for n in nums] for line_num, nums in raw_callouts.items()
+                    line_num - 1: [str(n) for n in nums] for line_num, nums in node.callouts.items()
                 }
+        else:
+            code = node.plain_text
 
         lang = (
-            getattr(node, "language", None)
+            (node.language if isinstance(node, Listing) else None)
             or node.attributes.get("language")
             or node.attributes.get("lang")
             or ""
@@ -496,23 +582,49 @@ class AsciiDoctypeRenderer:
 
         # Security check: independent URI scheme validation for target and src
         effective_node = node
-        for attr_name in ("target", "src"):
-            attr_val = getattr(effective_node, attr_name, None)
-            if isinstance(attr_val, str) and _is_dangerous_uri(attr_val):
-                if self.strict_security:
-                    raise AsciiDoctypeSecurityError(
-                        f"Strict security violation: dangerous URI scheme detected: '{attr_val}'",
-                        node=node,
-                        uri=attr_val,
-                    )
-                if effective_node is node:
-                    effective_node = copy.copy(node)
-                setattr(effective_node, attr_name, "")
+        if isinstance(effective_node, (Ref, Image, InlineImage, Icon, Audio, Video, Toc)):
+            effective_node = _check_uri_attr(
+                node,
+                effective_node,
+                "target",
+                effective_node.target,
+                strict_security=self.strict_security,
+            )
+        elif _has_declared_attr(effective_node, "target"):
+            effective_node = _check_uri_attr(
+                node,
+                effective_node,
+                "target",
+                getattr(effective_node, "target", None),
+                strict_security=self.strict_security,
+            )
+
+        if _has_declared_attr(effective_node, "src"):
+            effective_node = _check_uri_attr(
+                node,
+                effective_node,
+                "src",
+                getattr(effective_node, "src", None),
+                strict_security=self.strict_security,
+            )
 
         node_name = effective_node.name
         node_type = effective_node.type
-        node_variant = getattr(effective_node, "variant", None)
-        node_kind = getattr(effective_node, "kind", None)
+        if isinstance(effective_node, (Admonition, IndexTerm, InlineStem, List, Ref, Span, Stem)):
+            node_variant: str | None = effective_node.variant
+        elif _has_declared_attr(effective_node, "variant"):
+            raw_variant = getattr(effective_node, "variant", None)
+            node_variant = str(raw_variant) if raw_variant is not None else None
+        else:
+            node_variant = None
+
+        if isinstance(effective_node, ExtensionBlock):
+            node_kind: str | None = effective_node.kind
+        elif _has_declared_attr(effective_node, "kind"):
+            raw_kind = getattr(effective_node, "kind", None)
+            node_kind = str(raw_kind) if raw_kind is not None else None
+        else:
+            node_kind = None
         cache_key = (
             type(effective_node),
             str(node_name),
@@ -592,7 +704,7 @@ class AsciiDoctypeRenderer:
         except (AsciiDoctypeRenderingError, AsciiDoctypeSecurityError):
             raise
         except Exception as err:
-            span = getattr(effective_node, "location", None)
+            span = effective_node.location
             raise AsciiDoctypeRenderingError(
                 _format_render_error(effective_node, span, self.target_format, err),
                 node=effective_node,
