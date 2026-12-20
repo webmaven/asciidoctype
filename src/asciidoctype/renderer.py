@@ -246,7 +246,11 @@ class AsciiDoctypeRenderer:
                 combined_paths.append(p)
 
         if validate_templates and combined_paths:
-            audit_search_paths(combined_paths, strict=self.strict_security)
+            audit_search_paths(
+                combined_paths,
+                strict=self.strict_security,
+                renderer_cls=type(self),
+            )
 
         self.search_paths: list[Path] = combined_paths + core_fallbacks
 

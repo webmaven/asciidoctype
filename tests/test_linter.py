@@ -491,3 +491,27 @@ def test_linter_define_escapes_interpolation_braces_and_trusted_methods(tmp_path
     )
     clear_audit_cache()
     assert audit_search_paths([theme], trusted_methods=("custom_html",)) == []
+
+
+def test_subclass_trusted_markup_allowlisted_during_init(tmp_path: Path):
+    """Subclasses automatically allowlist @trusted_markup methods during __init__."""
+    from asciidoctrine import parse
+
+    from asciidoctype import AsciiDoctypeRenderer, trusted_markup
+
+    theme = tmp_path / "subclass_theme"
+    theme.mkdir()
+    (theme / "paragraph.html").write_text(
+        '<p class="custom" tal:content="structure renderer.render_badge(node)"></p>',
+        encoding="utf-8",
+    )
+
+    class CustomRenderer(AsciiDoctypeRenderer):
+        @trusted_markup
+        def render_badge(self, node: object) -> str:
+            return "<span>ok</span>"
+
+    clear_audit_cache()
+    renderer = CustomRenderer(search_paths=[theme], strict_security=True, validate_templates=True)
+    html_out = renderer.render(parse("Hello world."))
+    assert '<p class="custom"><span>ok</span></p>' in html_out
