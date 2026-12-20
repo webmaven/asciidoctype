@@ -24,6 +24,7 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 ** Updated `ViewProvider` to `Callable[[Node, Mapping[str, Any]], Sequence[ViewSpec] | None]` and validated `ViewSpec` returns in `get_derived_views()` (rejecting `str`/`bytes`).
 ** Added `code: str` to `TemplateFinding`, switched `audit_search_paths()` to per-file `(resolved_path, mtime_ns, size)` fingerprints with deduplicated `paths` and full-findings reporting, guarded `self._template_cache` with a `threading.Lock` keyed with `type(effective_node)`, and dropped unused `ctx` from `highlight_code(node)`.
 * **Zero-Regret 1.0 Public Surface & Location-Aware Diagnostics (`Task 8.5B`):**
+** Removed the downstream XML string-patching workaround in `AsciiDoctypeRenderer.render_math()` now that `asciimath2mathml.convert(..., display="block")` natively emits `display="block"` on `<math>`.
 ** Replaced verbose `AsciiDoctypeRenderer.render()` failure messages with concise, `SourceSpan`-aware diagnostics (`"Failed to render <Node> at file:line:col (format='html5'): <err>"`) carrying `node` and `span` attributes and `__str__()` formatting on `AsciiDoctypeRenderingError` and `AsciiDoctypeSecurityError`.
 ** Enforced keyword-only `*` options and `str | os.PathLike[str]` path parameters on `AsciiDoctypeRenderer.__init__()`, `render()`, `audit_template()`, `audit_template_directory(*, recursive=True)`, and `audit_search_paths(*, strict=False)`.
 ** Upgraded `TemplateFinding` to `@dataclass(frozen=True, slots=True)` with `severity: Literal["warning", "error"]`.

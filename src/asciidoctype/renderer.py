@@ -320,14 +320,7 @@ class AsciiDoctypeRenderer:
         if v == "asciimath":
             import asciimath2mathml
 
-            mathml: str = asciimath2mathml.convert(formula, display=display)
-            if display == "block" and 'display="block"' not in mathml:
-                mathml = mathml.replace(
-                    'xmlns="http://www.w3.org/1998/Math/MathML">',
-                    'xmlns="http://www.w3.org/1998/Math/MathML" display="block">',
-                    1,
-                )
-            return mathml
+            return str(asciimath2mathml.convert(formula, display=display))
         if v in ("latexmath", "latex", "stem"):
             import latex2mathml.converter
 
