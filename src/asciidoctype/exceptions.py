@@ -75,6 +75,7 @@ class AsciiDoctypeRenderingError(AsciiDoctypeError):
         *,
         node: Node | None = None,
         span: SourceSpan | None = None,
+        target_format: str | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -82,11 +83,15 @@ class AsciiDoctypeRenderingError(AsciiDoctypeError):
         if span is None and node is not None:
             span = getattr(node, "location", None)
         self.span = span
+        self.target_format = target_format
 
     def __str__(self) -> str:
-        if self.message.startswith("Failed to render "):
-            return self.message
-        return _format_exception_str(self.message, self.node, self.span)
+        msg = (
+            f"{self.message} (format={self.target_format!r})"
+            if self.target_format
+            else self.message
+        )
+        return _format_exception_str(msg, self.node, self.span)
 
 
 class AsciiDoctypeSecurityError(AsciiDoctypeError):

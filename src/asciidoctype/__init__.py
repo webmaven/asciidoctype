@@ -23,6 +23,7 @@ from .linter import (
 from .renderer import (
     AsciiDoctypeRenderer,
     HighlighterCallable,
+    RenderOptions,
     TargetFormat,
     ViewProvider,
     ViewSpec,
@@ -43,6 +44,7 @@ __all__ = [
     "AsciiDoctypeSecurityError",
     "AsciiDoctypeSecurityWarning",
     "HighlighterCallable",
+    "RenderOptions",
     "TargetFormat",
     "TemplateFinding",
     "ViewProvider",

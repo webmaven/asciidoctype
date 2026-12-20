@@ -19,7 +19,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict, Unpack
 
 from asciidoctrine import (
     FileProvider,
@@ -54,7 +54,6 @@ from asciidoctrine.nodes import (
     Passthrough,
     Ref,
     Revision,
-    SourceSpan,
     Span,
     Stem,
     Table,
@@ -66,8 +65,9 @@ from asciidoctrine.nodes import (
 from asciidoctrine.nodes import Literal as AdocLiteral
 from chameleon import PageTemplate, PageTemplateLoader
 
+from ._paths import normalize_search_paths
 from .exceptions import AsciiDoctypeRenderingError, AsciiDoctypeSecurityError
-from .linter import _normalize_search_paths, audit_search_paths, clear_audit_cache, trusted_markup
+from .linter import audit_search_paths, clear_audit_cache, trusted_markup
 
 DANGEROUS_URI_SCHEMES = (
     "javascript:",
@@ -112,9 +112,26 @@ class ViewSpec:
 HighlighterCallable = Callable[[str, str], str | None]
 ViewProvider = Callable[[Node, Mapping[str, Any]], Sequence[ViewSpec] | None]
 
+
+class RenderOptions(TypedDict, total=False):
+    """Keyword options forwarded to `AsciiDoctypeRenderer` by convenience wrappers."""
+
+    target_format: TargetFormat
+    search_paths: Sequence[str | os.PathLike[str]] | None
+    strict_security: bool
+    strict_nodes: bool
+    allow_passthrough: bool
+    validate_templates: bool
+    max_depth: int
+    highlighter: HighlighterCallable | None
+    plugin_search_paths: Sequence[str | os.PathLike[str]] | None
+    view_providers: Sequence[ViewProvider] | None
+
+
 __all__ = [
     "AsciiDoctypeRenderer",
     "HighlighterCallable",
+    "RenderOptions",
     "TargetFormat",
     "ViewProvider",
     "ViewSpec",
@@ -139,31 +156,6 @@ def clear_caches() -> None:
     """Clear both the compiled template loader cache and the template audit cache."""
     clear_loader_cache()
     clear_audit_cache()
-
-
-def _format_render_error(
-    node: Node,
-    span: SourceSpan | None,
-    target_format: str,
-    err: Exception,
-) -> str:
-    node_type = type(node).__name__
-    node_name = node.name
-    node_label = (
-        f"{node_type} ({node_name})"
-        if node_name and node_name.lower() != node_type.lower()
-        else node_type
-    )
-    if span is not None:
-        loc = (
-            f"{span.file}:{span.start_line}:{span.start_col}"
-            if span.file
-            else f"{span.start_line}:{span.start_col}"
-        )
-        loc_part = f" at {loc}"
-    else:
-        loc_part = ""
-    return f"Failed to render {node_label}{loc_part} (format={target_format!r}): {err!s}"
 
 
 def _get_inlines(node: Node) -> list[Node] | None:
@@ -327,10 +319,8 @@ class AsciiDoctypeRenderer:
         if self.target_format == "xhtml":
             core_fallbacks.append((base_dir / "core_templates" / "html5").resolve())
 
-        user_paths = _normalize_search_paths(search_paths, param_name="search_paths")
-        plugin_paths = _normalize_search_paths(
-            plugin_search_paths, param_name="plugin_search_paths"
-        )
+        user_paths = normalize_search_paths(search_paths, param_name="search_paths")
+        plugin_paths = normalize_search_paths(plugin_search_paths, param_name="plugin_search_paths")
 
         combined_paths: list[Path] = []
         seen: set[Path] = set()
@@ -706,40 +696,21 @@ class AsciiDoctypeRenderer:
         except Exception as err:
             span = effective_node.location
             raise AsciiDoctypeRenderingError(
-                _format_render_error(effective_node, span, self.target_format, err),
+                str(err),
                 node=effective_node,
                 span=span,
+                target_format=self.target_format,
             ) from err
 
 
 def render(
     node: Node,
     *,
-    target_format: TargetFormat = "html5",
-    search_paths: Sequence[str | os.PathLike[str]] | None = None,
-    strict_security: bool = False,
-    strict_nodes: bool = False,
-    allow_passthrough: bool = True,
-    validate_templates: bool = True,
-    max_depth: int = 500,
-    highlighter: HighlighterCallable | None = None,
     context: dict[str, Any] | None = None,
-    plugin_search_paths: Sequence[str | os.PathLike[str]] | None = None,
-    view_providers: Sequence[ViewProvider] | None = None,
+    **options: Unpack[RenderOptions],
 ) -> str:
     """Convenience function to render an AST `Node` into HTML5 or XHTML."""
-    renderer = AsciiDoctypeRenderer(
-        target_format=target_format,
-        search_paths=search_paths,
-        strict_security=strict_security,
-        strict_nodes=strict_nodes,
-        allow_passthrough=allow_passthrough,
-        validate_templates=validate_templates,
-        max_depth=max_depth,
-        highlighter=highlighter,
-        plugin_search_paths=plugin_search_paths,
-        view_providers=view_providers,
-    )
+    renderer = AsciiDoctypeRenderer(**options)
     return renderer.render(node, context=context)
 
 
@@ -753,17 +724,8 @@ def render_source(
     catalog: WorkspaceCatalog | None = None,
     current_file_id: str = "root",
     macro_handlers: Mapping[str, MacroHandler] | None = None,
-    target_format: TargetFormat = "html5",
-    search_paths: Sequence[str | os.PathLike[str]] | None = None,
-    strict_security: bool = False,
-    strict_nodes: bool = False,
-    allow_passthrough: bool = True,
-    validate_templates: bool = True,
-    max_depth: int = 500,
-    highlighter: HighlighterCallable | None = None,
     context: dict[str, Any] | None = None,
-    plugin_search_paths: Sequence[str | os.PathLike[str]] | None = None,
-    view_providers: Sequence[ViewProvider] | None = None,
+    **options: Unpack[RenderOptions],
 ) -> str:
     """Parse AsciiDoc *source* and render the resulting `Document` into HTML5 or XHTML."""
     doc = parse(
@@ -776,20 +738,7 @@ def render_source(
         current_file_id=current_file_id,
         macro_handlers=macro_handlers,
     )
-    return render(
-        doc,
-        target_format=target_format,
-        search_paths=search_paths,
-        strict_security=strict_security,
-        strict_nodes=strict_nodes,
-        allow_passthrough=allow_passthrough,
-        validate_templates=validate_templates,
-        max_depth=max_depth,
-        highlighter=highlighter,
-        context=context,
-        plugin_search_paths=plugin_search_paths,
-        view_providers=view_providers,
-    )
+    return render(doc, context=context, **options)
 
 
 def render_file(
@@ -802,17 +751,8 @@ def render_file(
     catalog: WorkspaceCatalog | None = None,
     current_file_id: str | None = None,
     macro_handlers: Mapping[str, MacroHandler] | None = None,
-    target_format: TargetFormat = "html5",
-    search_paths: Sequence[str | os.PathLike[str]] | None = None,
-    strict_security: bool = False,
-    strict_nodes: bool = False,
-    allow_passthrough: bool = True,
-    validate_templates: bool = True,
-    max_depth: int = 500,
-    highlighter: HighlighterCallable | None = None,
     context: dict[str, Any] | None = None,
-    plugin_search_paths: Sequence[str | os.PathLike[str]] | None = None,
-    view_providers: Sequence[ViewProvider] | None = None,
+    **options: Unpack[RenderOptions],
 ) -> str:
     """Read and parse an AsciiDoc file at *path* and render it into HTML5 or XHTML."""
     doc = parse_file(
@@ -825,17 +765,4 @@ def render_file(
         current_file_id=current_file_id,
         macro_handlers=macro_handlers,
     )
-    return render(
-        doc,
-        target_format=target_format,
-        search_paths=search_paths,
-        strict_security=strict_security,
-        strict_nodes=strict_nodes,
-        allow_passthrough=allow_passthrough,
-        validate_templates=validate_templates,
-        max_depth=max_depth,
-        highlighter=highlighter,
-        context=context,
-        plugin_search_paths=plugin_search_paths,
-        view_providers=view_providers,
-    )
+    return render(doc, context=context, **options)

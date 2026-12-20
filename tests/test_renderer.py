@@ -239,7 +239,7 @@ def test_render_error_wrapping():
     with pytest.raises(AsciiDoctypeRenderingError) as exc_info:
         renderer.render(broken_node)
     msg = str(exc_info.value)
-    assert msg == "Failed to render BlockNode (broken) (format='html5'): Template broke"
+    assert msg == "Template broke (format='html5') [BlockNode (broken)]"
     assert exc_info.value.node is broken_node
     assert exc_info.value.span is None
 
@@ -261,10 +261,7 @@ def test_render_error_wrapping_with_source_span():
     node_with_file.location = span_with_file
     with pytest.raises(AsciiDoctypeRenderingError) as exc_info:
         renderer.render(node_with_file)
-    assert (
-        str(exc_info.value)
-        == "Failed to render Paragraph at intro.adoc:12:3 (format='html5'): boom"
-    )
+    assert str(exc_info.value) == "boom (format='html5') [Paragraph at intro.adoc:12:3]"
     assert exc_info.value.node is node_with_file
     assert exc_info.value.span == span_with_file
 
@@ -273,7 +270,7 @@ def test_render_error_wrapping_with_source_span():
     node_no_file.location = span_no_file
     with pytest.raises(AsciiDoctypeRenderingError) as exc_info_no_file:
         renderer.render(node_no_file)
-    assert str(exc_info_no_file.value) == "Failed to render Paragraph at 7:1 (format='html5'): boom"
+    assert str(exc_info_no_file.value) == "boom (format='html5') [Paragraph at 7:1]"
     assert exc_info_no_file.value.span == span_no_file
 
 

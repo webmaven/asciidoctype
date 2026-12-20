@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Literal, TypeVar
 
 from chameleon.zpt.template import PageTemplate
 
+from ._paths import normalize_search_paths
 from .exceptions import AsciiDoctypeSecurityError, AsciiDoctypeSecurityWarning
 
 if TYPE_CHECKING:
@@ -401,29 +402,6 @@ def audit_template_directory(
     )
 
 
-def _normalize_search_paths(
-    search_paths: Sequence[str | os.PathLike[str]] | None,
-    *,
-    param_name: str = "search_paths",
-) -> list[Path]:
-    """Validate and deduplicate a sequence of directory paths (rejecting bare str/bytes/Path)."""
-    if search_paths is None:
-        return []
-    if isinstance(search_paths, (str, bytes, os.PathLike)):
-        raise TypeError(
-            f"{param_name} must be a sequence of path-like objects, "
-            f"not {type(search_paths).__name__}."
-        )
-    deduped: list[Path] = []
-    seen: set[Path] = set()
-    for p in search_paths:
-        resolved = Path(p).resolve()
-        if resolved not in seen:
-            seen.add(resolved)
-            deduped.append(resolved)
-    return deduped
-
-
 def audit_search_paths(
     search_paths: Sequence[str | os.PathLike[str]],
     *,
@@ -448,7 +426,7 @@ def audit_search_paths(
     `TypeError`:: When `search_paths` is a bare `str`, `bytes`, or `os.PathLike`.
     `AsciiDoctypeSecurityError`:: When `strict=True` and one or more findings are detected.
     """
-    paths = _normalize_search_paths(search_paths, param_name="search_paths")
+    paths = normalize_search_paths(search_paths, param_name="search_paths")
     sorted_paths_tuple = tuple(sorted(str(p) for p in paths))
     allowed_names = _resolve_trusted_methods(
         trusted_methods=trusted_methods,
