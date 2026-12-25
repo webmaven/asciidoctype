@@ -8,6 +8,7 @@ directives that could introduce HTML escaping vulnerabilities.
 from __future__ import annotations
 
 import ast
+import html
 import os
 import re
 import threading
@@ -37,25 +38,39 @@ __all__ = [
     "trusted_markup",
 ]
 
-STRUCTURE_PATTERN = re.compile(
-    r"""tal:(?:replace|content)\s*=\s*"""
-    r"""(?:"\s*structure(?:\s*:|\s+)([^"]*)"|'\s*structure(?:\s*:|\s+)([^']*)')""",
-    re.DOTALL,
-)
 _INTERP_STRUCTURE_START_RE = re.compile(r"\$\{\s*structure(?:\s*:|\s+)")
-_DEFINE_ATTR_PATTERN = re.compile(
-    r"""tal:define\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+_STRUCTURE_VALUE_RE = re.compile(r"^\s*structure(?:\s*:|\s+)(.*)$", re.DOTALL)
+_DEFINE_BINDING_PATTERN = re.compile(
+    r"^\s*(?:(local|global)\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s+(.+?)\s*$",
     re.DOTALL,
 )
-_DEFINE_BINDING_PATTERN = re.compile(
-    r"^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+(.+?)\s*$",
+_REPEAT_BINDING_PATTERN = re.compile(
+    r"^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+.+\s*$",
     re.DOTALL,
+)
+_OPEN_TAG_START_RE = re.compile(r"<([a-zA-Z_][a-zA-Z0-9_:.-]*)")
+_CLOSE_TAG_RE = re.compile(r"</([a-zA-Z_][a-zA-Z0-9_:.-]*)\s*>")
+_ATTR_NAME_RE = re.compile(r"[a-zA-Z_:][a-zA-Z0-9_:.-]*")
+_VOID_HTML_TAGS: frozenset[str] = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
 )
 
-SAFE_EXPRESSIONS: tuple[str, ...] = (
-    "render",
-    "highlighter",
-)
+SAFE_EXPRESSIONS: tuple[str, ...] = ("render",)
 
 _F = TypeVar("_F", bound=Callable[..., object])
 
@@ -132,42 +147,154 @@ def _split_tal_define_bindings(define_expr: str) -> list[str]:
     return parts
 
 
+def _scan_balanced_interp(source: str, start: int) -> tuple[int, bool]:
+    """Scan a ``${...}`` expression starting at *start*, returning ``(end_pos, closed)``."""
+    i = start + 2
+    n = len(source)
+    depth = 1
+    quote: str | None = None
+    escaped = False
+    while i < n:
+        ch = source[i]
+        if escaped:
+            escaped = False
+            i += 1
+            continue
+        if quote is not None:
+            if ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1, True
+        i += 1
+    return n, False
+
+
+def _is_escaped_dollar(source: str, dollar_brace_pos: int) -> bool:
+    """Return True iff ``${`` at *dollar_brace_pos* is preceded by an odd run of ``$``."""
+    k = dollar_brace_pos
+    while k > 0 and source[k - 1] == "$":
+        k -= 1
+    return ((dollar_brace_pos - k) % 2) == 1
+
+
 def _iter_interpolation_structures(source: str) -> list[tuple[int, str]]:
     """Extract ``${structure ...}`` and ``${structure:...}`` expressions with offsets."""
     results: list[tuple[int, str]] = []
+    i = 0
     n = len(source)
-    for match in _INTERP_STRUCTURE_START_RE.finditer(source):
-        expr_start = match.end()
-        i = expr_start
-        depth = 1
-        quote: str | None = None
-        escaped = False
-        expr_end = n
-        while i < n:
-            ch = source[i]
-            if escaped:
-                escaped = False
-                i += 1
-                continue
-            if quote is not None:
-                if ch == "\\":
-                    escaped = True
-                elif ch == quote:
-                    quote = None
-                i += 1
-                continue
-            if ch in ("'", '"'):
-                quote = ch
-            elif ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    expr_end = i
-                    break
-            i += 1
-        results.append((match.start(), source[expr_start:expr_end].strip()))
+    while i < n:
+        idx = source.find("${", i)
+        if idx == -1:
+            break
+        if _is_escaped_dollar(source, idx):
+            i = idx + 2
+            continue
+        end_pos, closed = _scan_balanced_interp(source, idx)
+        m_struct = _INTERP_STRUCTURE_START_RE.match(source, idx)
+        if m_struct:
+            expr_end = end_pos - 1 if closed else end_pos
+            results.append((idx, source[m_struct.end() : expr_end].strip()))
+        i = end_pos
     return results
+
+
+def _parse_tag_attributes(
+    attr_slice: str,
+    base_offset: int,
+) -> tuple[list[tuple[str, str, int, int]], bool]:
+    """Parse tag attributes into ``(name_lower, raw_val, attr_pos, val_pos)`` tuples."""
+    attrs: list[tuple[str, str, int, int]] = []
+    k = 0
+    m = len(attr_slice)
+    saw_trailing_slash = False
+    while k < m:
+        while k < m and attr_slice[k].isspace():
+            k += 1
+        if k >= m:
+            break
+        if attr_slice[k] == "/":
+            saw_trailing_slash = True
+            k += 1
+            continue
+        saw_trailing_slash = False
+        m_attr = _ATTR_NAME_RE.match(attr_slice, k)
+        if not m_attr:
+            k += 1
+            continue
+        attr_start = base_offset + k
+        attr_name = m_attr.group(0).lower()
+        k = m_attr.end()
+        ws = k
+        while ws < m and attr_slice[ws].isspace():
+            ws += 1
+        if ws < m and attr_slice[ws] == "=":
+            k = ws + 1
+            while k < m and attr_slice[k].isspace():
+                k += 1
+            if k < m and attr_slice[k] in ('"', "'"):
+                q = attr_slice[k]
+                k += 1
+                val_start = base_offset + k
+                q_end = attr_slice.find(q, k)
+                if q_end == -1:
+                    raw_val = attr_slice[k:]
+                    k = m
+                else:
+                    raw_val = attr_slice[k:q_end]
+                    k = q_end + 1
+                attrs.append((attr_name, raw_val, attr_start, val_start))
+            else:
+                val_rel = k
+                val_start = base_offset + k
+                while k < m and not attr_slice[k].isspace():
+                    k += 1
+                attrs.append((attr_name, attr_slice[val_rel:k], attr_start, val_start))
+        else:
+            attrs.append((attr_name, "", attr_start, base_offset + k))
+    return attrs, saw_trailing_slash
+
+
+def _current_safe_vars(
+    scope_stack: list[tuple[str, dict[str, bool]]],
+    global_safe: dict[str, bool],
+) -> set[str]:
+    """Resolve currently safe ZPT variable names from global and lexical tag scopes."""
+    effective = dict(global_safe)
+    for _, frame in scope_stack:
+        effective.update(frame)
+    return {name for name, is_safe in effective.items() if is_safe}
+
+
+def _make_unsafe_structure_finding(
+    source: str,
+    template_name: str,
+    offset: int,
+    expr: str,
+    display_expr: str,
+) -> TemplateFinding:
+    return TemplateFinding(
+        template_name=template_name,
+        line_number=source.count("\n", 0, offset) + 1,
+        expression=display_expr,
+        severity="warning",
+        message=(
+            "Suspicious 'structure' directive on unvetted expression "
+            f"'{expr}'. 'structure' disables HTML escaping and should "
+            "only be used for 'renderer.render(...)' or validated "
+            "markup generators."
+        ),
+        code="unsafe-structure",
+    )
 
 
 def _is_safe_structure_expr(
@@ -275,48 +402,166 @@ def lint_template_source(
             )
         )
 
-    # 2. Collect safe variable bindings from tal:define attributes (full-source scan)
-    safe_vars: set[str] = set()
-    for define_match in _DEFINE_ATTR_PATTERN.finditer(source):
-        define_body = define_match.group(1) or define_match.group(2) or ""
-        for binding in _split_tal_define_bindings(define_body):
-            bm = _DEFINE_BINDING_PATTERN.match(binding)
-            if not bm:
+    # 2. Walk lexical HTML/XML/ZPT element scopes and validate structure directives
+    global_safe: dict[str, bool] = {}
+    scope_stack: list[tuple[str, dict[str, bool]]] = []
+    i = 0
+    n = len(source)
+
+    while i < n:
+        if source.startswith(("<!--", "<![CDATA["), i):
+            is_comment = source.startswith("<!--", i)
+            end_tok = "-->" if is_comment else "]]>"
+            end_pos = source.find(end_tok, i + (4 if is_comment else 9))
+            chunk_end = n if end_pos == -1 else end_pos + 3
+            cur_safe = _current_safe_vars(scope_stack, global_safe)
+            for rel_off, expr in _iter_interpolation_structures(source[i:chunk_end]):
+                if not _is_safe_structure_expr(
+                    expr, safe_vars=cur_safe, allowed_names=allowed_names
+                ):
+                    findings.append(
+                        _make_unsafe_structure_finding(
+                            source, template_name, i + rel_off, expr, f"structure: {expr}"
+                        )
+                    )
+            i = chunk_end
+            continue
+
+        if source.startswith(("<?", "<!"), i):
+            end_tok = "?>" if source.startswith("<?", i) else ">"
+            end_pos = source.find(end_tok, i + 2)
+            i = n if end_pos == -1 else end_pos + len(end_tok)
+            continue
+
+        if source.startswith("</", i):
+            m_close = _CLOSE_TAG_RE.match(source, i)
+            if m_close:
+                close_tag = m_close.group(1).lower()
+                for idx in range(len(scope_stack) - 1, -1, -1):
+                    if scope_stack[idx][0] == close_tag:
+                        del scope_stack[idx:]
+                        break
+                i = m_close.end()
                 continue
-            var_name, rhs = bm.group(1), bm.group(2).strip()
-            if _is_safe_structure_expr(rhs, safe_vars=safe_vars, allowed_names=allowed_names):
-                safe_vars.add(var_name)
-            else:
-                safe_vars.discard(var_name)
 
-    # 3. Check for unsafe structure directives across full source (multiline & colon-aware)
-    raw_matches: list[tuple[int, str, str]] = []
-    for match in STRUCTURE_PATTERN.finditer(source):
-        expr = (match.group(1) or match.group(2) or "").strip()
-        raw_matches.append((match.start(), expr, f"structure {expr}"))
-
-    for start_offset, expr in _iter_interpolation_structures(source):
-        raw_matches.append((start_offset, expr, f"structure: {expr}"))
-
-    raw_matches.sort(key=lambda item: item[0])
-    for start_offset, expr, display_expr in raw_matches:
-        if not _is_safe_structure_expr(expr, safe_vars=safe_vars, allowed_names=allowed_names):
-            line_number = source.count("\n", 0, start_offset) + 1
-            findings.append(
-                TemplateFinding(
-                    template_name=template_name,
-                    line_number=line_number,
-                    expression=display_expr,
-                    severity="warning",
-                    message=(
-                        "Suspicious 'structure' directive on unvetted expression "
-                        f"'{expr}'. 'structure' disables HTML escaping and should "
-                        "only be used for 'renderer.render(...)' or validated "
-                        "markup generators."
-                    ),
-                    code="unsafe-structure",
+        if source[i] == "<":
+            m_open = _OPEN_TAG_START_RE.match(source, i)
+            if m_open:
+                tag_lower = m_open.group(1).lower()
+                is_tal_ns = tag_lower.startswith("tal:")
+                j = m_open.end()
+                quote: str | None = None
+                while j < n:
+                    ch = source[j]
+                    if quote is not None:
+                        if ch == quote:
+                            quote = None
+                    elif ch in ('"', "'"):
+                        quote = ch
+                    elif ch == ">":
+                        break
+                    j += 1
+                tag_end = j + 1 if j < n else n
+                attrs, has_trailing_slash = _parse_tag_attributes(
+                    source[m_open.end() : j], m_open.end()
                 )
-            )
+
+                frame: dict[str, bool] = {}
+                scope_stack.append((tag_lower, frame))
+
+                # ZPT evaluates tal:define first on the element (left-to-right)
+                for attr_name, raw_val, _, _ in attrs:
+                    if attr_name == "tal:define" or (is_tal_ns and attr_name == "define"):
+                        for binding in _split_tal_define_bindings(html.unescape(raw_val)):
+                            bm = _DEFINE_BINDING_PATTERN.match(binding)
+                            if not bm:
+                                continue
+                            scope_kw, var_name, rhs = (
+                                bm.group(1),
+                                bm.group(2),
+                                bm.group(3).strip(),
+                            )
+                            is_safe = _is_safe_structure_expr(
+                                rhs,
+                                safe_vars=_current_safe_vars(scope_stack, global_safe),
+                                allowed_names=allowed_names,
+                            )
+                            if scope_kw == "global":
+                                global_safe[var_name] = is_safe
+                            else:
+                                frame[var_name] = is_safe
+
+                # ZPT evaluates tal:repeat after tal:define, binding untrusted loop items
+                for attr_name, raw_val, _, _ in attrs:
+                    if attr_name == "tal:repeat" or (is_tal_ns and attr_name == "repeat"):
+                        rm = _REPEAT_BINDING_PATTERN.match(html.unescape(raw_val))
+                        if rm:
+                            frame[rm.group(1)] = False
+
+                cur_safe = _current_safe_vars(scope_stack, global_safe)
+                for attr_name, raw_val, attr_pos, val_pos in attrs:
+                    is_replace_or_content = attr_name in ("tal:replace", "tal:content") or (
+                        is_tal_ns and attr_name in ("replace", "content")
+                    )
+                    if is_replace_or_content:
+                        m_struct = _STRUCTURE_VALUE_RE.match(raw_val)
+                        if m_struct is not None:
+                            expr = m_struct.group(1).strip()
+                            if not _is_safe_structure_expr(
+                                html.unescape(expr),
+                                safe_vars=cur_safe,
+                                allowed_names=allowed_names,
+                            ):
+                                findings.append(
+                                    _make_unsafe_structure_finding(
+                                        source,
+                                        template_name,
+                                        attr_pos,
+                                        expr,
+                                        f"structure {expr}",
+                                    )
+                                )
+                            continue
+                    for rel_off, expr in _iter_interpolation_structures(raw_val):
+                        if not _is_safe_structure_expr(
+                            html.unescape(expr),
+                            safe_vars=cur_safe,
+                            allowed_names=allowed_names,
+                        ):
+                            findings.append(
+                                _make_unsafe_structure_finding(
+                                    source,
+                                    template_name,
+                                    val_pos + rel_off,
+                                    expr,
+                                    f"structure: {expr}",
+                                )
+                            )
+
+                if has_trailing_slash or tag_lower in _VOID_HTML_TAGS:
+                    scope_stack.pop()
+                i = tag_end
+                continue
+
+        if source.startswith("${", i) and not _is_escaped_dollar(source, i):
+            interp_end, closed = _scan_balanced_interp(source, i)
+            m_interp = _INTERP_STRUCTURE_START_RE.match(source, i)
+            if m_interp:
+                expr_end = interp_end - 1 if closed else interp_end
+                expr = source[m_interp.end() : expr_end].strip()
+                cur_safe = _current_safe_vars(scope_stack, global_safe)
+                if not _is_safe_structure_expr(
+                    expr, safe_vars=cur_safe, allowed_names=allowed_names
+                ):
+                    findings.append(
+                        _make_unsafe_structure_finding(
+                            source, template_name, i, expr, f"structure: {expr}"
+                        )
+                    )
+            i = interp_end
+            continue
+
+        i += 1
 
     return findings
 

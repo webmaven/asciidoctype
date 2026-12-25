@@ -36,15 +36,25 @@ def test_lint_safe_template():
     assert len(findings) == 0
 
 
-def test_linter_allows_renderer_highlighter():
-    """Verify linter permits 'structure renderer.highlighter(...)' directives."""
-    safe_code = """
+def test_linter_flags_raw_highlighter_and_allows_highlight_code():
+    """Verify renderer.highlighter(...) is flagged while @trusted_markup highlight_code passes."""
+    unsafe_raw_cb = """
 <div class="listing">
     <pre tal:replace="structure renderer.highlighter(source, lang)" />
 </div>
 """
-    findings = lint_template_source(safe_code, template_name="paragraph.html")
-    assert len(findings) == 0
+    findings = lint_template_source(unsafe_raw_cb, template_name="listing.html")
+    assert len(findings) == 1
+    assert findings[0].code == "unsafe-structure"
+
+    safe_method = """
+<div class="listing">
+    <pre tal:replace="structure renderer.highlight_code(node)" />
+    <span tal:replace="structure renderer.render_math('x^2', 'asciimath', 'inline')" />
+    <div tal:replace="structure renderer.render_passthrough(node, ctx)" />
+</div>
+"""
+    assert lint_template_source(safe_method, template_name="listing.html") == []
 
 
 def test_lint_suspicious_structure_directive():
@@ -515,3 +525,101 @@ def test_subclass_trusted_markup_allowlisted_during_init(tmp_path: Path):
     renderer = CustomRenderer(search_paths=[theme], strict_security=True, validate_templates=True)
     html_out = renderer.render(parse("Hello world."))
     assert '<p class="custom"><span>ok</span></p>' in html_out
+
+
+def test_linter_enforces_lexical_zpt_scope_for_tal_define():
+    """Verify sibling, later, child, void, and shadowed tal:define bindings cannot leak."""
+    # 1. Earlier structure usage before sibling tal:define must be flagged
+    earlier_use = (
+        '<div tal:content="structure x"></div>\n<span tal:define="x renderer.render(node)"></span>'
+    )
+    findings_earlier = lint_template_source(earlier_use)
+    assert [f.line_number for f in findings_earlier] == [1]
+
+    # 2. Child scope binding pops on closing tag; outer/sibling use after </span> is flagged
+    child_leak = (
+        "<div>\n"
+        '  <span tal:define="x renderer.render(node)">${structure: x}</span>\n'
+        "  <p>${structure: x}</p>\n"
+        "</div>"
+    )
+    findings_child = lint_template_source(child_leak)
+    assert [f.line_number for f in findings_child] == [3]
+
+    # 3. Self-closing <span ... /> and HTML5 void <img ...> pop immediately
+    self_closing_and_void = (
+        '<span tal:define="x renderer.render(node)" tal:replace="structure x" />\n'
+        "<p>${structure: x}</p>\n"
+        '<img tal:define="y renderer.render(node)" src="ok.png">\n'
+        "<p>${structure: y}</p>"
+    )
+    findings_void = lint_template_source(self_closing_and_void)
+    assert [f.line_number for f in findings_void] == [2, 4]
+
+    # 4. Inner unsafe shadowing flags inner ${structure: x}, then restores outer safe binding
+    shadowed = (
+        '<div tal:define="x renderer.render(node)">\n'
+        "  <p>${structure: x}</p>\n"
+        '  <span tal:define="x node.title">${structure: x}</span>\n'
+        "  <p>${structure: x}</p>\n"
+        "</div>"
+    )
+    findings_shadow = lint_template_source(shadowed)
+    assert [f.line_number for f in findings_shadow] == [3]
+
+    # 5. Same-element tal:define precedes tal:content regardless of attribute order;
+    #    explicit ZPT `global` binding persists to subsequent elements until overwritten
+    global_and_attr_order = (
+        '<div tal:content="structure local_ok" '
+        'tal:define="local local_ok renderer.render(node)"></div>\n'
+        '<span tal:define="global g_html renderer.render(node)" />\n'
+        "<p>${structure: g_html}</p>\n"
+        '<span tal:define="global g_html node.untrusted" />\n'
+        "<p>${structure: g_html}</p>"
+    )
+    findings_global = lint_template_source(global_and_attr_order)
+    assert [f.line_number for f in findings_global] == [5]
+
+
+def test_linter_markup_constructs_and_attribute_interpolations():
+    """Verify comments, CDATA, PI/doctype, escaped $${...}, and attr interpolations."""
+    tpl = (
+        '<?xml version="1.0"?>\n'
+        "<!DOCTYPE html>\n"
+        '<!-- <div tal:define="leaked renderer.render(node)"></div> ${structure: node.c_bad} -->\n'
+        "<div disabled data-num=42 "
+        'data-bad="${structure: node.attr_bad}" '
+        'data-escaped="$${structure: node.literal_ok}">\n'
+        "  <![CDATA[${structure: node.cdata_bad}]]>\n"
+        "  <p>$${structure: node.literal_text_ok}</p>\n"
+        "  <p>${structure: leaked}</p>\n"
+        "</div>"
+    )
+    findings = lint_template_source(tpl)
+    unsafe = [f for f in findings if f.code == "unsafe-structure"]
+    assert [f.line_number for f in unsafe] == [3, 4, 5, 7]
+
+    # Malformed unclosed quotes/tags do not hang and still flag unsafe structure
+    malformed = '<div ! tal:define="broken" data-unclosed="abc>${structure: node.raw'
+    mal_findings = lint_template_source(malformed)
+    assert any(f.code == "unsafe-structure" for f in mal_findings)
+
+    # Literal `a < b` in text, `<`/`>` inside quoted attrs & `${...}`, `$$$` odd-dollar
+    # active interpolation, `<tal:*>` unprefixed attrs, and `tal:repeat` shadowing
+    edge_tpl = (
+        '<div tal:condition="python: 2 > 1 and 1 < 2" '
+        'tal:define="x renderer.render(node)">\n'
+        '  <tal:block define="ok renderer.render(node)" replace="structure ok" />\n'
+        '  <span tal:define="y renderer.render(node)">a < b</span>\n'
+        "  <p>${structure: y}</p>\n"
+        "  <p>a < b ${structure: node.xss_after_lt}</p>\n"
+        "  <p>$$${structure: node.xss_triple_dollar}</p>\n"
+        "  <p>$$$${structure: node.escaped_quad_dollar}</p>\n"
+        "  <p>${structure: renderer.render(node) if 1 < 2 else node.bad}</p>\n"
+        '  <span tal:repeat="x node.items">${structure: x}</span>\n'
+        '  <tal:block repeat="x node.items" content="structure x" />\n'
+        "  <p>${structure: x}</p>\n"
+        "</div>"
+    )
+    edge_findings = [f for f in lint_template_source(edge_tpl) if f.code == "unsafe-structure"]
+    assert [f.line_number for f in edge_findings] == [4, 5, 6, 8, 9, 10]

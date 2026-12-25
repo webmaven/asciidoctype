@@ -35,6 +35,9 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === Fixed
 
+* **Lexical ZPT Scope Tracking & `SAFE_EXPRESSIONS` Hardening in `linter.py`:**
+** Removed stale `"highlighter"` from `SAFE_EXPRESSIONS` (relying on `@trusted_markup` discovery for `highlight_code`, `render_math`, `render_passthrough`, and `render` so unvetted `renderer.highlighter(...)` callbacks are flagged).
+** Replaced the flat whole-template `tal:define` regex scan in `lint_template_source()` with a lexical HTML/XML/ZPT element-scope walker matching ZPT evaluation rules (`tal:define` enters scope on its element ahead of `tal:content`/`tal:replace`/child `${structure:...}`, pops on closing, self-closing, or HTML5 void tags, flags inner unsafe shadowing, and honors explicit ZPT `global` bindings).
 * **Template Path Traversal & Loader Error Narrowing:** Validated `node_name` and `node_kind` against `^[a-zA-Z0-9][a-zA-Z0-9_-]*$` before template lookup and narrowed `except ValueError` to missing-template errors.
 * **Static Linter Bypass Hardening:** Detected `structure:` colon syntax, `${structure:...}` interpolation, multiline directives, and compound `structure` expressions via AST validation; removed global mutable `_TRUSTED_MARKUP_NAMES` in favor of `trusted_methods` / `renderer_cls` inspection; rejected bare `str`/`bytes`/`PathLike` in `search_paths` and `plugin_search_paths`.
 * **URI Sanitization Hardening:** Stripped ASCII control/whitespace (`[\x00-\x20]+`) before scheme checks, checked `target` and `src` independently, and blocked `data:image/svg+xml` and `data:application/xhtml+xml`.
