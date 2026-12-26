@@ -83,3 +83,38 @@ def test_render_document_node_without_title_html5_and_xhtml():
     assert '<div id="header">' not in out_xhtml
     assert "<h1>" not in out_xhtml
     assert "Body text" in out_xhtml
+
+
+def test_render_document_embedded_fragment_with_footnotes():
+    """Verify embedded=True renders body blocks + footnotes without DOCTYPE/html/body wrapper."""
+    from asciidoctype import render_source
+
+    src = "= Page Title\n\nHello *world*footnote:[First note.].\n"
+
+    full_html = render_source(src, embedded=False)
+    assert "<!DOCTYPE html>" in full_html
+    assert "<html" in full_html
+    assert "<body>" in full_html
+    assert '<div id="footnotes">' in full_html
+
+    frag_html = render_source(src, embedded=True)
+    assert "<!DOCTYPE html>" not in frag_html
+    assert "<html" not in frag_html
+    assert "<body>" not in frag_html
+    assert "<head>" not in frag_html
+    assert "<strong>world</strong>" in frag_html
+    assert '<div id="footnotes">' in frag_html
+    assert "First note." in frag_html
+
+    # XHTML embedded fragment also omits XML/DOCTYPE/html wrapper
+    frag_xhtml = render_source(src, target_format="xhtml", embedded=True)
+    assert "<?xml" not in frag_xhtml
+    assert "<!DOCTYPE" not in frag_xhtml
+    assert "<html" not in frag_xhtml
+    assert '<div id="footnotes">' in frag_xhtml
+    assert "First note." in frag_xhtml
+
+    # Embedded document without footnotes omits footnotes div
+    plain_frag = render_source("Simple paragraph.\n", embedded=True)
+    assert "Simple paragraph." in plain_frag
+    assert '<div id="footnotes">' not in plain_frag

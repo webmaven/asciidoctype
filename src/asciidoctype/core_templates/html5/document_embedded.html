@@ -1,0 +1,10 @@
+<tal:block>
+<tal:block tal:repeat="block node.blocks"
+           tal:replace="structure renderer.render(block, ctx)" />
+<div id="footnotes" tal:condition="node.footnotes">
+    <hr />
+    <div tal:repeat="fn node.footnotes" class="footnote" tal:attributes="id string:_footnotedef_${fn.index}">
+        <a tal:attributes="href string:#_footnote_${fn.id or fn.index}" tal:content="fn.index">1</a>. <tal:block tal:condition="fn.inlines" tal:repeat="inline fn.inlines" tal:replace="structure renderer.render(inline, ctx)" /><tal:block tal:condition="not:fn.inlines" tal:content="fn.text" />
+    </div>
+</div>
+</tal:block>

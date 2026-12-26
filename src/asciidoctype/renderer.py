@@ -120,6 +120,7 @@ class RenderOptions(TypedDict, total=False):
     """Keyword options forwarded to `AsciiDoctypeRenderer` by convenience wrappers."""
 
     target_format: TargetFormat
+    embedded: bool
     search_paths: Sequence[str | os.PathLike[str]] | None
     strict_security: bool
     strict_nodes: bool
@@ -336,6 +337,7 @@ class AsciiDoctypeRenderer:
         self,
         *,
         target_format: TargetFormat = "html5",
+        embedded: bool = False,
         search_paths: Sequence[str | os.PathLike[str]] | None = None,
         strict_security: bool = False,
         strict_nodes: bool = False,
@@ -352,6 +354,7 @@ class AsciiDoctypeRenderer:
         if self.target_format not in ("html5", "xhtml"):
             raise ValueError("target_format must be 'html5' or 'xhtml'")
 
+        self.embedded = embedded
         self.strict_security = strict_security
         self.strict_nodes = strict_nodes
         self.allow_passthrough = allow_passthrough
@@ -673,7 +676,9 @@ class AsciiDoctypeRenderer:
                 template = self._template_cache.get(cache_key)
             if template is None:
                 candidates: list[str]
-                if isinstance(effective_node, InlineImage):
+                if node_name == "document" and self.embedded:
+                    candidates = ["document_embedded.html", "document.html"]
+                elif isinstance(effective_node, InlineImage):
                     candidates = ["image_inline.html", "image.html"]
                 elif node_name == "ref" and node_variant == "footnote":
                     candidates = ["footnote.html", "ref.html"]

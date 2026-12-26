@@ -13,6 +13,7 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === Added
 
+* **Embedded Fragment Document Rendering (`embedded=True`):** Added `embedded: bool = False` to `RenderOptions` and `AsciiDoctypeRenderer.__init__` along with `core_templates/html5/document_embedded.html`, allowing `render_source(src, embedded=True)` / `renderer.render(doc)` to emit body blocks and `<div id="footnotes">` without the outer `<!DOCTYPE html><html>...<body>` wrapper.
 * **Unified `Unpack[RenderSourceOptions]`, `ExtensionInline` Routing & `get_engine_digest()`:**
 ** Typed `render_source()` and `render_file()` with combined `RenderSourceOptions(FullParseOptions, RenderOptions)` via PEP 692 `Unpack`, forwarding all `asciidoctrine` parse/resolve options (`extra_inline_macros`, `extra_authority_schemes`, `extra_opaque_schemes`, `assign_section_ids`, `xref_ext`, `emit_warnings`, etc.) alongside `RenderOptions` with zero parameter drift.
 ** Added `ExtensionInline` template routing (`<kind>_inline.html` -> `<kind>.html` -> `extension_inline.html` -> `extension.html`) with inline-safe `core_templates/html5/fallback_inline.html` (`<span>`) fallback and `strict_nodes` / `strict_security` enforcement.
