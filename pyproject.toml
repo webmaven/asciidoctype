@@ -8,12 +8,11 @@ version = "0.2.0a1"
 description = "A headless, pure-Python HTML5 and XHTML rendering library for AsciiDoctrine AST/Node trees."
 
 readme = {file = "README.adoc", content-type = "text/plain"}
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
 requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",

@@ -1,4 +1,4 @@
-"""P1 contract tests for Task 4.4 in asciidoctype."""
+"""Tests for template trust, search-path auditing, and view providers."""
 
 import dataclasses
 from pathlib import Path
