@@ -1,0 +1,1 @@
+<span class="${'adoc-fallback node-' + str(node.name)}"><tal:block tal:repeat="inline python:(getattr(node, 'inlines', None) or ())" tal:replace="structure renderer.render(inline, ctx)" /></span>

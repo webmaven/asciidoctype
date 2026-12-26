@@ -13,6 +13,10 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 
 === Added
 
+* **Unified `Unpack[RenderSourceOptions]`, `ExtensionInline` Routing & `get_engine_digest()`:**
+** Typed `render_source()` and `render_file()` with combined `RenderSourceOptions(FullParseOptions, RenderOptions)` via PEP 692 `Unpack`, forwarding all `asciidoctrine` parse/resolve options (`extra_inline_macros`, `extra_authority_schemes`, `extra_opaque_schemes`, `assign_section_ids`, `xref_ext`, `emit_warnings`, etc.) alongside `RenderOptions` with zero parameter drift.
+** Added `ExtensionInline` template routing (`<kind>_inline.html` -> `<kind>.html` -> `extension_inline.html` -> `extension.html`) with inline-safe `core_templates/html5/fallback_inline.html` (`<span>`) fallback and `strict_nodes` / `strict_security` enforcement.
+** Added cached `get_engine_digest() -> str` (SHA-256 over `__version__` and sorted packaged `core_templates/**/*.html` contents via `importlib.resources`, cleared by `clear_caches()`).
 * **One-Shot `render_source()`, `render_file()`, & Typed `ViewSpec`:** Added `asciidoctype.render_source(source, ...)` and `asciidoctype.render_file(path, ...)` forwarding `strict` (parsing), `preprocess_directives`, `loader`, `catalog`, `current_file_id`, and `macro_handlers`, plus frozen/slotted `ViewSpec` (`id`, `label`, `content`, `language`, `content_type`).
 * **Ecosystem `AsciiDoctypeError` Root & Public Exports:** Introduced `AsciiDoctypeError` (inheriting from `asciidoctrine.AsciiDocError`) as direct parent of `AsciiDoctypeRenderingError` and `AsciiDoctypeSecurityError(..., findings=..., uri=...)`, and exported `lint_template_file`, `lint_template_directory`, `render_file`, and `linter.__all__`.
 * **Core `icon.html` & Table `<tfoot>` Rendering:** Added `core_templates/html5/icon.html` for `Icon` (`node.name == "icon"`) and updated `core_templates/html5/table.html` for `TableSections(header, body, footer)` with `<tfoot>` output.

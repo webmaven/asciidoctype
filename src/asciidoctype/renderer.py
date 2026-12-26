@@ -12,19 +12,21 @@ into HTML5 or XHTML representations via Chameleon ZPT templates.
 """
 
 import copy
+import functools
+import hashlib
 import html
+import importlib.resources
 import os
 import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import Any, Literal, TypedDict, Unpack
+from typing import Any, Literal, TypedDict, Unpack, cast
 
 from asciidoctrine import (
-    FileProvider,
-    MacroHandler,
-    WorkspaceCatalog,
+    FullParseOptions,
     parse,
     parse_file,
 )
@@ -40,6 +42,7 @@ from asciidoctrine.nodes import (
     Comment,
     DescriptionListTerm,
     ExtensionBlock,
+    ExtensionInline,
     Icon,
     Image,
     IndexTerm,
@@ -128,18 +131,58 @@ class RenderOptions(TypedDict, total=False):
     view_providers: Sequence[ViewProvider] | None
 
 
+class RenderSourceOptions(FullParseOptions, RenderOptions, total=False):
+    """Combined parse, resolve, and render options for `render_source()` and `render_file()`."""
+
+
+_PARSE_OPTION_KEYS: frozenset[str] = frozenset(
+    FullParseOptions.__required_keys__ | FullParseOptions.__optional_keys__
+)
+_RENDER_OPTION_KEYS: frozenset[str] = frozenset(
+    RenderOptions.__required_keys__ | RenderOptions.__optional_keys__
+)
+
+
 __all__ = [
     "AsciiDoctypeRenderer",
     "HighlighterCallable",
     "RenderOptions",
+    "RenderSourceOptions",
     "TargetFormat",
     "ViewProvider",
     "ViewSpec",
     "clear_caches",
+    "get_engine_digest",
     "render",
     "render_file",
     "render_source",
 ]
+
+
+@functools.lru_cache(maxsize=1)
+def get_engine_digest() -> str:
+    """Return a cached SHA-256 hex digest over package version and packaged core templates."""
+    from . import __version__
+
+    hasher = hashlib.sha256()
+    hasher.update(f"version:{__version__}\n".encode())
+    root = importlib.resources.files("asciidoctype").joinpath("core_templates")
+    entries: list[tuple[str, bytes]] = []
+
+    def _walk(traversable: Traversable, prefix: str) -> None:
+        for child in sorted(traversable.iterdir(), key=lambda p: p.name):
+            rel = f"{prefix}/{child.name}" if prefix else child.name
+            if child.is_dir():
+                _walk(child, rel)
+            elif child.is_file() and child.name.endswith(".html"):
+                entries.append((rel, child.read_bytes()))
+
+    _walk(root, "")
+    for rel, data in sorted(entries):
+        hasher.update(f"file:{rel}\n".encode())
+        hasher.update(data)
+        hasher.update(b"\n")
+    return hasher.hexdigest()
 
 
 _LOADER_CACHE: dict[tuple[str, ...], PageTemplateLoader] = {}
@@ -153,9 +196,10 @@ def clear_loader_cache() -> None:
 
 
 def clear_caches() -> None:
-    """Clear both the compiled template loader cache and the template audit cache."""
+    """Clear the template loader cache, template audit cache, and engine digest cache."""
     clear_loader_cache()
     clear_audit_cache()
+    get_engine_digest.cache_clear()
 
 
 def _get_inlines(node: Node) -> list[Node] | None:
@@ -165,6 +209,7 @@ def _get_inlines(node: Node) -> list[Node] | None:
             Author,
             DescriptionListTerm,
             ExtensionBlock,
+            ExtensionInline,
             IndexTerm,
             InlinePassthrough,
             Listing,
@@ -608,7 +653,7 @@ class AsciiDoctypeRenderer:
         else:
             node_variant = None
 
-        if isinstance(effective_node, ExtensionBlock):
+        if isinstance(effective_node, (ExtensionBlock, ExtensionInline)):
             node_kind: str | None = effective_node.kind
         elif _has_declared_attr(effective_node, "kind"):
             raw_kind = getattr(effective_node, "kind", None)
@@ -639,7 +684,7 @@ class AsciiDoctypeRenderer:
                     candidates = ["floatingTitle.html", "heading.html"]
                 elif node_name == "source":
                     candidates = ["source.html", "listing.html"]
-                elif node_name == "extension" and node_kind:
+                elif node_name == "extension":
                     if not isinstance(node_kind, str) or not _SAFE_TEMPLATE_NAME_RE.match(
                         node_kind
                     ):
@@ -648,7 +693,17 @@ class AsciiDoctypeRenderer:
                                 f"Strict security violation: invalid extension kind {node_kind!r}.",
                                 node=effective_node,
                             )
-                        candidates = []
+                        if isinstance(effective_node, ExtensionInline) or node_type == "inline":
+                            candidates = ["extension_inline.html", "extension.html"]
+                        else:
+                            candidates = ["extension.html"]
+                    elif isinstance(effective_node, ExtensionInline) or node_type == "inline":
+                        candidates = [
+                            f"{node_kind}_inline.html",
+                            f"{node_kind}.html",
+                            "extension_inline.html",
+                            "extension.html",
+                        ]
                     else:
                         candidates = [f"{node_kind}.html", "extension.html"]
                 else:
@@ -680,7 +735,15 @@ class AsciiDoctypeRenderer:
                             "has no registered template.",
                             node=effective_node,
                         )
-                    template = self.loader["fallback_container.html"]
+                    if node_type == "inline":
+                        try:
+                            template = self.loader["fallback_inline.html"]
+                        except ValueError as exc:
+                            if not str(exc).startswith("Template not found:"):
+                                raise
+                            template = self.loader["fallback_container.html"]
+                    else:
+                        template = self.loader["fallback_container.html"]
 
                 with self._template_cache_lock:
                     existing = self._template_cache.get(cache_key)
@@ -714,55 +777,43 @@ def render(
     return renderer.render(node, context=context)
 
 
+def _split_source_options(
+    options: Mapping[str, Any], *, caller: str
+) -> tuple[FullParseOptions, RenderOptions]:
+    unknown = set(options) - _PARSE_OPTION_KEYS - _RENDER_OPTION_KEYS
+    if unknown:
+        names = ", ".join(sorted(unknown))
+        raise TypeError(f"{caller}() got unexpected keyword argument(s): {names}")
+    parse_opts = cast(
+        FullParseOptions,
+        {k: v for k, v in options.items() if k in _PARSE_OPTION_KEYS},
+    )
+    render_opts = cast(
+        RenderOptions,
+        {k: v for k, v in options.items() if k in _RENDER_OPTION_KEYS},
+    )
+    return parse_opts, render_opts
+
+
 def render_source(
     source: str,
     *,
-    base_dir: str | os.PathLike[str] | None = None,
-    preprocess_directives: bool = True,
-    strict: bool = True,
-    loader: FileProvider | None = None,
-    catalog: WorkspaceCatalog | None = None,
-    current_file_id: str = "root",
-    macro_handlers: Mapping[str, MacroHandler] | None = None,
     context: dict[str, Any] | None = None,
-    **options: Unpack[RenderOptions],
+    **options: Unpack[RenderSourceOptions],
 ) -> str:
     """Parse AsciiDoc *source* and render the resulting `Document` into HTML5 or XHTML."""
-    doc = parse(
-        source,
-        base_dir=base_dir,
-        preprocess_directives=preprocess_directives,
-        strict=strict,
-        loader=loader,
-        catalog=catalog,
-        current_file_id=current_file_id,
-        macro_handlers=macro_handlers,
-    )
-    return render(doc, context=context, **options)
+    parse_opts, render_opts = _split_source_options(options, caller="render_source")
+    doc = parse(source, **parse_opts)
+    return render(doc, context=context, **render_opts)
 
 
 def render_file(
     path: str | os.PathLike[str],
     *,
-    base_dir: str | os.PathLike[str] | None = None,
-    preprocess_directives: bool = True,
-    strict: bool = True,
-    loader: FileProvider | None = None,
-    catalog: WorkspaceCatalog | None = None,
-    current_file_id: str | None = None,
-    macro_handlers: Mapping[str, MacroHandler] | None = None,
     context: dict[str, Any] | None = None,
-    **options: Unpack[RenderOptions],
+    **options: Unpack[RenderSourceOptions],
 ) -> str:
     """Read and parse an AsciiDoc file at *path* and render it into HTML5 or XHTML."""
-    doc = parse_file(
-        path,
-        base_dir=base_dir,
-        preprocess_directives=preprocess_directives,
-        strict=strict,
-        loader=loader,
-        catalog=catalog,
-        current_file_id=current_file_id,
-        macro_handlers=macro_handlers,
-    )
-    return render(doc, context=context, **options)
+    parse_opts, render_opts = _split_source_options(options, caller="render_file")
+    doc = parse_file(path, **parse_opts)
+    return render(doc, context=context, **render_opts)
