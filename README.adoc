@@ -321,7 +321,7 @@ try:
 except AsciiDoctypeRenderingError as e:
     assert "Strict node violation" in str(e)
     # Failed template execution errors format as:
-    # Failed to render <NodeType> at <file>:<line>:<col> (format='html5'): <err>
+    # <err> (format='html5') [<NodeType> at <file>:<line>:<col>]
 ----
 
 === Template Linting, Auditing, and `@trusted_markup`

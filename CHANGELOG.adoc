@@ -30,7 +30,7 @@ Versioning follows https://semver.org/spec/v2.0.0.html[Semantic Versioning].
 * **Zero-Regret 1.0 Public Surface & Location-Aware Diagnostics (`Task 8.5B`):**
 ** Removed the downstream XML string-patching workaround in `AsciiDoctypeRenderer.render_math()` now that `asciimath2mathml.convert(..., display="block")` natively emits `display="block"` on `<math>`.
 ** Passed `renderer_cls=type(self)` to `audit_search_paths()` inside `AsciiDoctypeRenderer.__init__()` so subclasses automatically allowlist their own `@trusted_markup` methods during template validation.
-** Replaced verbose `AsciiDoctypeRenderer.render()` failure messages with concise, `SourceSpan`-aware diagnostics (`"Failed to render <Node> at file:line:col (format='html5'): <err>"`) carrying `node` and `span` attributes and `__str__()` formatting on `AsciiDoctypeRenderingError` and `AsciiDoctypeSecurityError`.
+** Replaced verbose `AsciiDoctypeRenderer.render()` failure messages with concise, `SourceSpan`-aware diagnostics (`"<err> (format='html5') [<NodeType> at <file>:<line>:<col>]"`) carrying `node` and `span` attributes and `__str__()` formatting on `AsciiDoctypeRenderingError` and `AsciiDoctypeSecurityError`.
 ** Enforced keyword-only `*` options and `str | os.PathLike[str]` path parameters on `AsciiDoctypeRenderer.__init__()`, `render()`, `audit_template()`, `audit_template_directory(*, recursive=True)`, and `audit_search_paths(*, strict=False)`.
 ** Upgraded `TemplateFinding` to `@dataclass(frozen=True, slots=True)` with `severity: Literal["warning", "error"]`.
 ** Replaced `clear_loader_cache()` / `clear_audit_cache()` in `asciidoctype.__all__` with unified `clear_caches()`.
