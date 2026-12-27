@@ -27,6 +27,7 @@ from typing import Any, Literal, TypedDict, Unpack, cast
 
 from asciidoctrine import (
     FullParseOptions,
+    extract_outline,
     parse,
     parse_file,
 )
@@ -134,6 +135,16 @@ class RenderOptions(TypedDict, total=False):
 
 class RenderSourceOptions(FullParseOptions, RenderOptions, total=False):
     """Combined parse, resolve, and render options for `render_source()` and `render_file()`."""
+
+
+class TocRenderOptions(TypedDict, total=False):
+    """Keyword options forwarded to `AsciiDoctypeRenderer` by `render_toc()`."""
+
+    target_format: TargetFormat
+    search_paths: Sequence[str | os.PathLike[str]] | None
+    strict_security: bool
+    validate_templates: bool
+    plugin_search_paths: Sequence[str | os.PathLike[str]] | None
 
 
 _PARSE_OPTION_KEYS: frozenset[str] = frozenset(
@@ -770,6 +781,43 @@ class AsciiDoctypeRenderer:
                 target_format=self.target_format,
             ) from err
 
+    @trusted_markup
+    def render_toc(
+        self,
+        node: Node,
+        *,
+        max_depth: int | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> str:
+        """Render an auto-escaped Table of Contents ``<nav class="toc">`` for *node*."""
+        if not isinstance(node, Node):
+            raise TypeError(f"Expected Node, got {type(node).__name__}")
+
+        entries = extract_outline(node, max_depth=max_depth)
+        if not entries:
+            return ""
+
+        ctx: dict[str, Any] = dict(context) if context is not None else {}
+        try:
+            template = self.loader["toc.html"]
+            res: str = template(
+                node=node,
+                entries=entries,
+                renderer=self,
+                ctx=ctx,
+                template=template,
+            )
+            return res
+        except (AsciiDoctypeRenderingError, AsciiDoctypeSecurityError):
+            raise
+        except Exception as err:
+            raise AsciiDoctypeRenderingError(
+                str(err),
+                node=node,
+                span=node.location,
+                target_format=self.target_format,
+            ) from err
+
 
 def render(
     node: Node,
@@ -780,6 +828,18 @@ def render(
     """Convenience function to render an AST `Node` into HTML5 or XHTML."""
     renderer = AsciiDoctypeRenderer(**options)
     return renderer.render(node, context=context)
+
+
+def render_toc(
+    node: Node,
+    *,
+    max_depth: int | None = None,
+    context: dict[str, Any] | None = None,
+    **options: Unpack[TocRenderOptions],
+) -> str:
+    """Render an auto-escaped Table of Contents HTML fragment for *node*."""
+    renderer = AsciiDoctypeRenderer(**options)
+    return renderer.render_toc(node, max_depth=max_depth, context=context)
 
 
 def _split_source_options(

@@ -26,6 +26,7 @@ from .renderer import (
     RenderOptions,
     RenderSourceOptions,
     TargetFormat,
+    TocRenderOptions,
     ViewProvider,
     ViewSpec,
     clear_caches,
@@ -33,6 +34,7 @@ from .renderer import (
     render,
     render_file,
     render_source,
+    render_toc,
 )
 
 __version__ = "0.2.0a1"
@@ -50,6 +52,7 @@ __all__ = [
     "RenderSourceOptions",
     "TargetFormat",
     "TemplateFinding",
+    "TocRenderOptions",
     "ViewProvider",
     "ViewSpec",
     "audit_search_paths",
@@ -63,5 +66,6 @@ __all__ = [
     "render",
     "render_file",
     "render_source",
+    "render_toc",
     "trusted_markup",
 ]
