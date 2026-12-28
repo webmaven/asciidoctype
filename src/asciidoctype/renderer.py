@@ -29,9 +29,9 @@ from asciidoctrine import (
     FullParseOptions,
     extract_outline,
     parse,
+    parse_cols,
     parse_file,
 )
-from asciidoctrine.columns import parse_cols
 from asciidoctrine.nodes import (
     Admonition,
     AttributeEntry,
