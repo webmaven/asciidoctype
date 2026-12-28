@@ -366,6 +366,7 @@ def lint_template_source(
     template_name: str = "template.html",
     *,
     trusted_methods: Collection[str] | None = None,
+    trusted_vars: Collection[str] | None = None,
     renderer_cls: type[AsciiDoctypeRenderer] | None = None,
 ) -> list[TemplateFinding]:
     """Analyze template source code for compilation errors and suspicious directives.
@@ -375,6 +376,8 @@ def lint_template_source(
     `template_name` (str, optional):: Name of the template being analyzed. Defaults to
                                       `"template.html"`.
     `trusted_methods` (Collection[str] | None, optional):: Explicit trusted renderer method names.
+    `trusted_vars` (Collection[str] | None, optional):: Pre-escaped top-level template variables
+                                                        permitted in `structure` directives.
     `renderer_cls` (type[AsciiDoctypeRenderer] | None, optional):: Renderer class inspected for
                                                                    `@trusted_markup` methods.
 
@@ -403,7 +406,7 @@ def lint_template_source(
         )
 
     # 2. Walk lexical HTML/XML/ZPT element scopes and validate structure directives
-    global_safe: dict[str, bool] = {}
+    global_safe: dict[str, bool] = {var: True for var in (trusted_vars or ())}
     scope_stack: list[tuple[str, dict[str, bool]]] = []
     i = 0
     n = len(source)
@@ -570,6 +573,7 @@ def lint_template_file(
     template_path: str | os.PathLike[str],
     *,
     trusted_methods: Collection[str] | None = None,
+    trusted_vars: Collection[str] | None = None,
     renderer_cls: type[AsciiDoctypeRenderer] | None = None,
 ) -> list[TemplateFinding]:
     """Lint a template file on the filesystem, raising ``FileNotFoundError`` if missing."""
@@ -581,6 +585,7 @@ def lint_template_file(
         source,
         template_name=path.name,
         trusted_methods=trusted_methods,
+        trusted_vars=trusted_vars,
         renderer_cls=renderer_cls,
     )
 
@@ -615,6 +620,7 @@ def audit_template(
     template_path: str | os.PathLike[str],
     *,
     trusted_methods: Collection[str] | None = None,
+    trusted_vars: Collection[str] | None = None,
     renderer_cls: type[AsciiDoctypeRenderer] | None = None,
 ) -> list[TemplateFinding]:
     """Audit a template file on the filesystem, returning ``[]`` if it does not exist."""
@@ -624,6 +630,7 @@ def audit_template(
     return lint_template_file(
         path,
         trusted_methods=trusted_methods,
+        trusted_vars=trusted_vars,
         renderer_cls=renderer_cls,
     )
 

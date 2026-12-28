@@ -48,6 +48,8 @@ def test_asciidoctype_error_hierarchy_and_exports():
         "lint_template_source",
         "audit_template_directory",
         "clear_caches",
+        "compile_template",
+        "CompiledTemplate",
         "render_file",
         "render_source",
     ):
@@ -629,3 +631,161 @@ def test_exception_str_includes_node_and_span():
     assert "Paragraph at guide.adoc:3:5" in str(s_err)
     assert s_err.uri == "javascript:alert(1)"
     assert s_err.findings == ()
+
+
+def test_compile_template_caches_by_mtime_ns_and_size_and_clears(tmp_path: Path):
+    """compile_template caches by (path, st_mtime_ns, st_size) and honors clear_caches()."""
+    import os
+
+    from asciidoctype import compile_template
+    from asciidoctype.renderer import _TEMPLATE_FILE_AUDIT_CACHE, _TEMPLATE_FILE_CACHE
+
+    clear_caches()
+    tpl_path = tmp_path / "layout.pt"
+    tpl_path.write_text(
+        '<html metal:define-macro="layout"><body><main>${title}</main></body></html>',
+        encoding="utf-8",
+    )
+
+    compiled1 = compile_template(tpl_path)
+    compiled2 = compile_template(tpl_path)
+    assert compiled1 is compiled2
+    assert "layout" in compiled1.macros.names
+    assert compiled1.macros["layout"] is not None
+    assert "<main>Hello</main>" in compiled1(title="Hello")
+
+    # Same mtime_ns, different size -> must invalidate!
+    orig_stat = tpl_path.stat()
+    tpl_path.write_text(
+        '<html metal:define-macro="layout"><body><main>V2: ${title}</main></body></html>',
+        encoding="utf-8",
+    )
+    os.utime(tpl_path, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+    compiled3 = compile_template(tpl_path)
+    assert compiled3 is not compiled1
+    assert "<main>V2: Hello</main>" in compiled3(title="Hello")
+
+    # Same size, newer mtime_ns -> must invalidate!
+    tpl_path.write_text(
+        '<html metal:define-macro="layout"><body><main>V3: ${title}</main></body></html>',
+        encoding="utf-8",
+    )
+    os.utime(tpl_path, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns + 1_000_000_000))
+
+    compiled4 = compile_template(tpl_path)
+    assert compiled4 is not compiled3
+    assert "<main>V3: Hello</main>" in compiled4(title="Hello")
+
+    assert len(_TEMPLATE_FILE_CACHE) > 0
+    assert len(_TEMPLATE_FILE_AUDIT_CACHE) > 0
+    clear_caches()
+    assert len(_TEMPLATE_FILE_CACHE) == 0
+    assert len(_TEMPLATE_FILE_AUDIT_CACHE) == 0
+
+
+def test_compile_template_audits_with_trusted_vars_and_strict_mode(tmp_path: Path):
+    """compile_template trusts declared vars, warns on untrusted, and raises when strict."""
+    import warnings
+
+    from asciidoctype import AsciiDoctypeSecurityWarning, compile_template
+
+    clear_caches()
+    tpl_path = tmp_path / "theme.pt"
+    tpl_path.write_text(
+        '<html><body><div tal:content="structure body_html" />'
+        "<p>${structure: raw_var}</p></body></html>",
+        encoding="utf-8",
+    )
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        compiled = compile_template(tpl_path, trusted_vars=("body_html",))
+    sec_warnings = [w for w in caught if issubclass(w.category, AsciiDoctypeSecurityWarning)]
+    assert len(sec_warnings) == 1
+    assert "raw_var" in str(sec_warnings[0].message)
+    assert "<b>ok</b>" in compiled(body_html="<b>ok</b>", raw_var="<i>x</i>")
+
+    # Subsequent strict_security=True call on same cached file must still raise!
+    with pytest.raises(AsciiDoctypeSecurityError, match="raw_var"):
+        compile_template(tpl_path, strict_security=True, trusted_vars=("body_html",))
+
+    # Passing raw_var as trusted yields zero warnings.
+    with warnings.catch_warnings(record=True) as clean:
+        warnings.simplefilter("always")
+        compile_template(tpl_path, strict_security=True, trusted_vars=("body_html", "raw_var"))
+    assert [w for w in clean if issubclass(w.category, AsciiDoctypeSecurityWarning)] == []
+
+    # audit=False on a fresh uncached file reads and compiles without warnings.
+    unchecked_tpl = tmp_path / "unchecked.pt"
+    unchecked_tpl.write_text(
+        "<html><body><p>${structure: raw_var}</p></body></html>",
+        encoding="utf-8",
+    )
+    with warnings.catch_warnings(record=True) as skipped:
+        warnings.simplefilter("always")
+        compile_template(unchecked_tpl, audit=False)
+    assert [w for w in skipped if issubclass(w.category, AsciiDoctypeSecurityWarning)] == []
+
+
+def test_compile_template_missing_and_corrupt_files_raise(tmp_path: Path):
+    """compile_template raises FileNotFoundError for missing files and errors on corrupt syntax."""
+    import warnings
+
+    from chameleon.exc import TemplateError
+
+    from asciidoctype import AsciiDoctypeSecurityWarning, compile_template
+
+    with pytest.raises(FileNotFoundError):
+        compile_template(tmp_path / "missing.pt")
+
+    bad_tpl = tmp_path / "bad.pt"
+    bad_tpl.write_text('<div tal:content="a b c"></div>', encoding="utf-8")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises((TemplateError, SyntaxError)):
+            compile_template(bad_tpl)
+    assert any(issubclass(w.category, AsciiDoctypeSecurityWarning) for w in caught)
+
+    with pytest.raises(AsciiDoctypeSecurityError):
+        compile_template(bad_tpl, strict_security=True)
+
+
+def test_lint_template_source_trusted_vars_shadowed_by_reassignment():
+    """trusted_vars marks initial bindings safe; untrusted local reassignment still flags."""
+    from asciidoctype import lint_template_source
+
+    ok = lint_template_source(
+        '<div tal:content="structure body_html" />',
+        trusted_vars=("body_html",),
+    )
+    assert ok == []
+
+    shadowed = lint_template_source(
+        '<div tal:define="body_html user_input" tal:content="structure body_html" />',
+        trusted_vars=("body_html",),
+    )
+    assert len(shadowed) == 1
+    assert shadowed[0].code == "unsafe-structure"
+
+
+def test_renderer_get_template_uses_path_check_not_value_error(tmp_path: Path, monkeypatch):
+    """_get_template checks PageTemplateLoader.search_path without catching ValueError."""
+    from chameleon import PageTemplateLoader
+
+    tpl_dir = tmp_path / "tpl"
+    tpl_dir.mkdir()
+    (tpl_dir / "paragraph.html").write_text("<p>${node.plain_text}</p>", encoding="utf-8")
+    renderer = AsciiDoctypeRenderer()
+    renderer.loader = PageTemplateLoader([str(tpl_dir)], default_extension=".html")
+
+    orig_getitem = PageTemplateLoader.__getitem__
+
+    def explode_on_missing(self, key: str):
+        raise AssertionError(f"loader[{key!r}] should not be called for missing template")
+
+    monkeypatch.setattr(PageTemplateLoader, "__getitem__", explode_on_missing)
+    assert renderer._get_template("does_not_exist.html") is None
+
+    monkeypatch.setattr(PageTemplateLoader, "__getitem__", orig_getitem)
+    assert renderer._get_template("paragraph.html") is not None

@@ -19,11 +19,12 @@ import importlib.resources
 import os
 import re
 import threading
-from collections.abc import Callable, Mapping, Sequence
+import warnings
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import Any, Literal, TypedDict, Unpack, cast
+from typing import Any, Literal, Protocol, TypedDict, Unpack, cast
 
 from asciidoctrine import (
     FullParseOptions,
@@ -70,8 +71,18 @@ from asciidoctrine.nodes import Literal as AdocLiteral
 from chameleon import PageTemplate, PageTemplateLoader
 
 from ._paths import normalize_search_paths
-from .exceptions import AsciiDoctypeRenderingError, AsciiDoctypeSecurityError
-from .linter import audit_search_paths, clear_audit_cache, trusted_markup
+from .exceptions import (
+    AsciiDoctypeRenderingError,
+    AsciiDoctypeSecurityError,
+    AsciiDoctypeSecurityWarning,
+)
+from .linter import (
+    TemplateFinding,
+    audit_search_paths,
+    clear_audit_cache,
+    lint_template_source,
+    trusted_markup,
+)
 
 DANGEROUS_URI_SCHEMES = (
     "javascript:",
@@ -157,6 +168,7 @@ _RENDER_OPTION_KEYS: frozenset[str] = frozenset(
 
 __all__ = [
     "AsciiDoctypeRenderer",
+    "CompiledTemplate",
     "HighlighterCallable",
     "RenderOptions",
     "RenderSourceOptions",
@@ -164,11 +176,28 @@ __all__ = [
     "ViewProvider",
     "ViewSpec",
     "clear_caches",
+    "compile_template",
     "get_engine_digest",
     "render",
     "render_file",
     "render_source",
 ]
+
+
+class _TemplateMacros(Protocol):
+    @property
+    def names(self) -> Sequence[str]: ...
+
+    def __getitem__(self, name: str) -> Any: ...
+
+
+class CompiledTemplate(Protocol):
+    """Callable compiled layout template exposing METAL ``macros``."""
+
+    @property
+    def macros(self) -> _TemplateMacros: ...
+
+    def __call__(self, *args: Any, **kwargs: Any) -> str: ...
 
 
 @functools.lru_cache(maxsize=1)
@@ -198,13 +227,95 @@ def get_engine_digest() -> str:
 
 
 _LOADER_CACHE: dict[tuple[str, ...], PageTemplateLoader] = {}
+_TEMPLATE_FILE_CACHE: dict[Path, tuple[int, int, PageTemplate]] = {}
+_TEMPLATE_FILE_AUDIT_CACHE: dict[
+    tuple[Path, frozenset[str]], tuple[int, int, tuple[TemplateFinding, ...]]
+] = {}
 _LOADER_CACHE_LOCK = threading.Lock()
 
 
 def clear_loader_cache() -> None:
-    """Clear the shared compiled PageTemplateLoader cache."""
+    """Clear the shared compiled PageTemplateLoader and standalone template caches."""
     with _LOADER_CACHE_LOCK:
         _LOADER_CACHE.clear()
+        _TEMPLATE_FILE_CACHE.clear()
+        _TEMPLATE_FILE_AUDIT_CACHE.clear()
+
+
+def compile_template(
+    path: str | os.PathLike[str],
+    *,
+    audit: bool = True,
+    strict_security: bool = False,
+    trusted_vars: Collection[str] = (),
+) -> CompiledTemplate:
+    """Load, optionally audit, and cache a standalone Chameleon template file.
+
+    Templates are cached by ``(resolved_path, st_mtime_ns, st_size)``. Security
+    audit findings are cached separately per ``(resolved_path, trusted_vars)`` so
+    switching ``strict_security`` or ``trusted_vars`` never bypasses checks.
+    """
+    resolved = Path(path).resolve()
+    st = resolved.stat()
+    fingerprint = (st.st_mtime_ns, st.st_size)
+    source: str | None = None
+
+    def _read_source_and_fp() -> tuple[str, tuple[int, int]]:
+        with resolved.open("r", encoding="utf-8") as fh:
+            fst = os.fstat(fh.fileno())
+            return fh.read(), (fst.st_mtime_ns, fst.st_size)
+
+    if audit:
+        trusted_key = frozenset(trusted_vars)
+        audit_cache_key = (resolved, trusted_key)
+        with _LOADER_CACHE_LOCK:
+            cached_audit = _TEMPLATE_FILE_AUDIT_CACHE.get(audit_cache_key)
+        if cached_audit is not None and cached_audit[:2] == fingerprint:
+            findings = list(cached_audit[2])
+        else:
+            source, fingerprint = _read_source_and_fp()
+            findings = lint_template_source(
+                source,
+                template_name=resolved.name,
+                trusted_vars=trusted_key,
+            )
+            with _LOADER_CACHE_LOCK:
+                _TEMPLATE_FILE_AUDIT_CACHE[audit_cache_key] = (
+                    fingerprint[0],
+                    fingerprint[1],
+                    tuple(findings),
+                )
+        if findings:
+            if strict_security:
+                summary = "; ".join(
+                    f"'{f.template_name}:{f.line_number}' ({f.code}): {f.message}" for f in findings
+                )
+                raise AsciiDoctypeSecurityError(
+                    f"Security check failed ({len(findings)} finding(s)): {summary}",
+                    findings=tuple(findings),
+                )
+            for finding in findings:
+                warnings.warn(
+                    f"Template security audit warning in '{finding.template_name}': "
+                    f"{finding.message}",
+                    category=AsciiDoctypeSecurityWarning,
+                    stacklevel=2,
+                )
+
+    with _LOADER_CACHE_LOCK:
+        cached_tpl = _TEMPLATE_FILE_CACHE.get(resolved)
+        if cached_tpl is not None and cached_tpl[:2] == fingerprint:
+            return cached_tpl[2]
+
+    if source is None:
+        source, fingerprint = _read_source_and_fp()
+    compiled = PageTemplate(source)
+    with _LOADER_CACHE_LOCK:
+        existing = _TEMPLATE_FILE_CACHE.get(resolved)
+        if existing is not None and existing[:2] == fingerprint:
+            return existing[2]
+        _TEMPLATE_FILE_CACHE[resolved] = (fingerprint[0], fingerprint[1], compiled)
+    return compiled
 
 
 def clear_caches() -> None:
@@ -736,13 +847,9 @@ class AsciiDoctypeRenderer:
                         candidates = [f"{node_name}.html"]
 
                 for candidate in candidates:
-                    try:
-                        template = self.loader[candidate]
+                    template = self._get_template(candidate)
+                    if template is not None:
                         break
-                    except ValueError as exc:
-                        if not str(exc).startswith("Template not found:"):
-                            raise
-                        continue
 
                 if template is None:
                     if self.strict_nodes:
@@ -752,11 +859,8 @@ class AsciiDoctypeRenderer:
                             node=effective_node,
                         )
                     if node_type == "inline":
-                        try:
-                            template = self.loader["fallback_inline.html"]
-                        except ValueError as exc:
-                            if not str(exc).startswith("Template not found:"):
-                                raise
+                        template = self._get_template("fallback_inline.html")
+                        if template is None:
                             template = self.loader["fallback_container.html"]
                     else:
                         template = self.loader["fallback_container.html"]
@@ -780,6 +884,13 @@ class AsciiDoctypeRenderer:
                 span=span,
                 target_format=self.target_format,
             ) from err
+
+    def _get_template(self, name: str) -> PageTemplate | None:
+        """Return compiled template *name* from ``self.loader``, or ``None`` if absent."""
+        if isinstance(self.loader, PageTemplateLoader):
+            if not any((Path(base) / name).is_file() for base in self.loader.search_path):
+                return None
+        return self.loader[name]
 
     @trusted_markup
     def render_toc(

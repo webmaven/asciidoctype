@@ -22,6 +22,7 @@ from .linter import (
 )
 from .renderer import (
     AsciiDoctypeRenderer,
+    CompiledTemplate,
     HighlighterCallable,
     RenderOptions,
     RenderSourceOptions,
@@ -30,6 +31,7 @@ from .renderer import (
     ViewProvider,
     ViewSpec,
     clear_caches,
+    compile_template,
     get_engine_digest,
     render,
     render_file,
@@ -47,6 +49,7 @@ __all__ = [
     "AsciiDoctypeRenderingError",
     "AsciiDoctypeSecurityError",
     "AsciiDoctypeSecurityWarning",
+    "CompiledTemplate",
     "HighlighterCallable",
     "RenderOptions",
     "RenderSourceOptions",
@@ -59,6 +62,7 @@ __all__ = [
     "audit_template",
     "audit_template_directory",
     "clear_caches",
+    "compile_template",
     "get_engine_digest",
     "lint_template_directory",
     "lint_template_file",
