@@ -48,6 +48,8 @@ dev = [
     "mypy>=1.0.0",
     "pre-commit>=3.0.0",
 ]
+
+[dependency-groups]
 docs = ["golem-docs>=0.2.0a1"]
 
 [tool.hatch.build.targets.wheel]
