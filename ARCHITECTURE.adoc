@@ -179,7 +179,7 @@ All directory paths are resolved and deduplicated preserving their first occurre
 
 The lookup algorithm at render time:
 
-1. Compute candidate template names based on `isinstance(node, InlineImage)`, `node.name`, `node.variant`, and `node.kind` (e.g. `image_inline.html` → `image.html`, `footnote.html` → `ref.html`, `floatingTitle.html` → `heading.html`, `source.html` → `listing.html`, or `<kind>.html` → `extension.html` for `ExtensionBlock`).
+1. Compute candidate template names based on `isinstance(node, InlineImage)`, `node.name`, `node.variant`, and `node.kind` (e.g. `document_embedded.html` → `document.html` when `embedded=True`, `image_inline.html` → `image.html`, `footnote.html` → `ref.html`, or `<kind>.html` → `extension.html` for `ExtensionBlock`; all other nodes resolve directly to `<node.name>.html`, such as `heading.html` for `DiscreteHeading` and `listing.html` for `Listing`).
 2. Check `self._template_cache` (under `self._template_cache_lock`) for a memoized `PageTemplate` instance.
 3. If not cached, query Chameleon's `PageTemplateLoader` across the resolved search paths in order:
    `Caller search_paths  →  plugin_search_paths  →  core_templates/<fmt>/`
@@ -686,9 +686,9 @@ Output: `<li>` containing callout item content.
 
 ---
 
-==== `floatingTitle`
+==== `heading`
 
-Template: `floatingTitle.html` +
+Template: `heading.html` +
 Output: Discrete heading (`<h1>`-`<h6>` with `class="discrete"`) not tied to a section.
 
 **Coverage status:** ✅ Implemented
@@ -937,8 +937,8 @@ asciidoctype/
 │           │   ├── document.html
 │           │   ├── example.html
 │           │   ├── fallback_container.html
-│           │   ├── floatingTitle.html
 │           │   ├── footnote.html
+│           │   ├── heading.html
 │           │   ├── icon.html
 │           │   ├── image.html
 │           │   ├── image_inline.html

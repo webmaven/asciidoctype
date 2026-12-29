@@ -1,6 +1,6 @@
 """Tests for syntax highlighter callable support and helpers in AsciiDoctypeRenderer."""
 
-from asciidoctrine.nodes import BlockNode, Callout, Listing, Open, Paragraph, Span, Text
+from asciidoctrine.nodes import Callout, Listing, Open, Paragraph, Span, Text
 
 from asciidoctype import AsciiDoctypeRenderer, HighlighterCallable
 
@@ -106,18 +106,6 @@ def test_renderer_highlight_code_exception_fallback():
         attributes={"language": "python"},
     )
     assert renderer.highlight_code(node) is None
-
-
-def test_render_source_node_fallback_to_listing():
-    """Verify 'source' node resolves candidates ['source.html', 'listing.html']."""
-    renderer = AsciiDoctypeRenderer(target_format="html5")
-    node = BlockNode(attributes={"language": "python"})
-    node.name = "source"
-    node.inlines = [Text("print('hello')")]  # type: ignore[attr-defined]
-    output = renderer.render(node)
-    # listing.html produces a listingblock
-    assert '<div class="listingblock"' in output
-    assert "print('hello')" in output
 
 
 def test_render_listing_with_highlighter_html5():

@@ -344,11 +344,11 @@ All 41 core templates live in `src/asciidoctype/core_templates/html5/`. The XHTM
 |✅
 |✅
 
-|`floatingTitle`
+|`footnote`
 |✅
 |✅
 
-|`footnote`
+|`heading`
 |✅
 |✅
 

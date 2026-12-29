@@ -789,3 +789,43 @@ def test_renderer_get_template_uses_path_check_not_value_error(tmp_path: Path, m
 
     monkeypatch.setattr(PageTemplateLoader, "__getitem__", orig_getitem)
     assert renderer._get_template("paragraph.html") is not None
+
+
+def test_discrete_heading_uses_heading_template_and_no_legacy_probes(tmp_path: Path):
+    """DiscreteHeading resolves strictly to heading.html; floatingTitle/source probes are gone."""
+    from importlib.resources import files
+
+    from asciidoctrine.nodes import DiscreteHeading, Title
+
+    html5_dir = files("asciidoctype").joinpath("core_templates", "html5")
+    assert html5_dir.joinpath("heading.html").is_file()
+    assert not html5_dir.joinpath("floatingTitle.html").is_file()
+    assert not html5_dir.joinpath("source.html").is_file()
+
+    legacy_dir = tmp_path / "legacy_theme"
+    legacy_dir.mkdir()
+    (legacy_dir / "floatingTitle.html").write_text(
+        '<h2 class="legacy-floating">${node.plain_text}</h2>',
+        encoding="utf-8",
+    )
+    heading = DiscreteHeading(level=2, title=Title([Text("Discrete Title")]))
+    legacy_renderer = AsciiDoctypeRenderer(search_paths=[legacy_dir])
+    legacy_out = legacy_renderer.render(heading)
+    assert "legacy-floating" not in legacy_out
+    assert '<h3 class="discrete">Discrete Title</h3>' in legacy_out
+
+    custom_dir = tmp_path / "canonical_theme"
+    custom_dir.mkdir()
+    (custom_dir / "heading.html").write_text(
+        '<h2 class="canonical-heading">${node.plain_text}</h2>',
+        encoding="utf-8",
+    )
+    custom_renderer = AsciiDoctypeRenderer(search_paths=[custom_dir])
+    assert '<h2 class="canonical-heading">Discrete Title</h2>' in custom_renderer.render(heading)
+
+    source_node = BlockNode(attributes={"language": "python"})
+    source_node.name = "source"
+    source_node.inlines = [Text("print('hello')")]  # type: ignore[attr-defined]
+    strict_renderer = AsciiDoctypeRenderer(strict_nodes=True)
+    with pytest.raises(AsciiDoctypeRenderingError, match="source"):
+        strict_renderer.render(source_node)
